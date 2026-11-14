@@ -129,6 +129,45 @@ def test_subject_stops_after_persistent_unreliable_motion(clip,tmp_path,monkeypa
     assert not (tmp_path/'bad.mp4').exists()
 
 
+def test_subject_turn_does_not_move_static_background(tmp_path):
+    width, height = 320, 180
+    rng = np.random.default_rng(32)
+    background = cv2.GaussianBlur(rng.integers(32, 200, (height, width), dtype=np.uint8), (3, 3), .7)
+    foreground = rng.integers(75, 240, (54, 73), dtype=np.uint8)
+    source = tmp_path / 'turn.avi'
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*'MJPG'), 24, (width, height))
+    try:
+        for i in range(36):
+            scene = background.copy()
+            # A short turn shifts the subject texture. The camera jitters independently.
+            offset = 8 if 15 <= i <= 17 else 0
+            scene[65:119, 120+offset:193+offset] = foreground
+            shift = 3 if i % 2 else -3
+            frame = cv2.warpAffine(scene, np.float32([[1, 0, shift], [0, 1, 0]]), (width, height))
+            writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+    finally:
+        writer.release()
+    output = tmp_path / 'result.mp4'
+    engine.stabilize(source, None, output,
+                     dict(mode='subject', roi=(.36, .34, .29, .38), smoothing=24,
+                          format='mp4', codec='h264', resolution=0, zoom=1.1),
+                     lambda *_: None, lambda: False)
+
+    cap = cv2.VideoCapture(str(output))
+    try:
+        patches = []
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            patches.append(frame[35:145, 38:95, 0].astype(np.float32))
+        assert len(patches) == 36
+        x_shifts = [abs(cv2.phaseCorrelate(a, b)[0][0]) for a, b in zip(patches, patches[1:])]
+        assert max(x_shifts) < 1.1
+    finally:
+        cap.release()
+
+
 def test_high_quality_downscale_reduces_texture_crawling():
     width,height=960,540;y,x=np.mgrid[:height,:width]
     old,new=[],[]

@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 
 from app import engine
-from app.dewobble import correct_stream
+from app.dewobble import GRID_HEIGHT, GRID_WIDTH, correct_stream, warp_frame
 
 
 def warped_frames():
@@ -36,6 +36,16 @@ def test_correction_reduces_synthetic_warp():
         return np.mean(np.square(delta))
 
     assert error([frame for frame, _ in results]) < .8 * error(distorted)
+
+
+def test_background_warp_preserves_tracked_subject_pixels():
+    width, height = 480, 270
+    field = np.full((GRID_HEIGHT, GRID_WIDTH, 2), 2 / .65, dtype=np.float32)
+    rng = np.random.default_rng(87)
+    frame = rng.integers(16, 235, (height, width, 3), dtype=np.uint8)
+    result = warp_frame(frame, field, (width, height), box=(.3, .3, .7, .7))
+    assert np.array_equal(result[81:189, 144:336], frame[81:189, 144:336])
+    assert np.array_equal(result[35:65, 45:85], frame[33:63, 43:83])
 
 
 def test_export_with_dewobble_and_audio(tmp_path):

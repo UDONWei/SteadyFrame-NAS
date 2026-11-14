@@ -9,6 +9,7 @@ import numpy as np
 
 from .dewobble import correct_stream
 from .editing import apply_color, color_matrix, crop_anchor, crop_pixels, crop_transform, tone_curve
+from .subject_motion import background_step, subject_framing
 
 cv2.setNumThreads(2)
 FFMPEG = os.environ.get('FFMPEG', 'ffmpeg')
@@ -286,13 +287,14 @@ def stabilize(source, normalized, output, options, report, cancelled):
     poses = np.zeros((count, 3)) if mode == 'none' else [None] * count
     cumulative, tracker, start = np.eye(3), None, None
     subject_boxes = [None] * count if dewobble and mode == 'subject' else None
+    subject_relative = np.zeros((count, 2)) if mode == 'subject' else None
     processed=0
     weak_tracking=0;weak_total=0
     previous = None
     try:
         for frame_index,frame,reset in cap:
             check()
-            if reset: tracker=None;previous=None;weak_tracking=0
+            if reset: tracker=None;previous=None;weak_tracking=0;cumulative=np.eye(3)
             small = cv2.resize(frame, size)
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
             if mode == 'subject':
@@ -316,7 +318,14 @@ def stabilize(source, normalized, output, options, report, cancelled):
                     # Retain measured shake cancellation; slowly correct tracker drift.
                     alpha=2/(options['smoothing']+2) if delta is not None else .35
                     refined=predicted+alpha*(center-predicted)
-                poses[frame_index]=[*(refined-start),0.]
+                    step = background_step(previous, gray, previous_box, box)
+                    if step is None:
+                        step = np.eye(3)
+                        step[:2, 2] = delta if delta is not None else 0
+                    cumulative = step @ cumulative
+                poses[frame_index]=[cumulative[0,2],cumulative[1,2],
+                                    np.arctan2(cumulative[1,0],cumulative[0,0])]
+                subject_relative[frame_index] = (refined - cumulative[:2, 2]) @ cumulative[:2, :2] - start
                 if subject_boxes is not None:
                     subject_boxes[frame_index] = box
             else:
@@ -345,6 +354,8 @@ def stabilize(source, normalized, output, options, report, cancelled):
     if any(p is None for p in poses): raise ValueError('剪辑范围超出可解码的视频帧')
     poses=np.asarray(poses); poses[:,2]=np.unwrap(poses[:,2])
     desired=np.zeros_like(poses) if mode in ('none','lock','subject') else smooth(poses,options['smoothing'])
+    if subject_relative is not None:
+        desired[:, :2] = -subject_framing(subject_relative, reference, options['smoothing'])
     check()
     crop_options = options if mode != 'none' else {**options, 'auto_crop': False}
     if mode == 'none':

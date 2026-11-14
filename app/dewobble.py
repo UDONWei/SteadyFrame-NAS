@@ -24,8 +24,8 @@ def background_mask(shape, box):
         mask[:margin] = mask[-margin:] = mask[:, :margin] = mask[:, -margin:] = 0
     if box is not None:
         left, top, right, bottom = box
-        pad_x = max(.035, (right - left) * .35)
-        pad_y = max(.035, (bottom - top) * .35)
+        pad_x = max(.025, (right - left) * .12)
+        pad_y = max(.025, (bottom - top) * .12)
         x0 = max(0, int((left - pad_x) * width))
         y0 = max(0, int((top - pad_y) * height))
         x1 = min(width, int(np.ceil((right + pad_x) * width)))
@@ -33,6 +33,18 @@ def background_mask(shape, box):
         if x0 < x1 and y0 < y1:
             mask[y0:y1, x0:x1] = 0
     return mask
+
+
+def subject_weight(x, y, size, box):
+    """Keep the tracked subject unchanged and taper correction across its boundary."""
+    width, height = size
+    left, top, right, bottom = box
+    dx = np.maximum(np.maximum(left * width - x, x - right * width), 0)
+    dy = np.maximum(np.maximum(top * height - y, y - bottom * height), 0)
+    distance = np.hypot(dx, dy)
+    margin = min(width, height) * .05
+    weight = np.clip((distance - margin * .5) / margin, 0, 1)
+    return weight**2 * (3 - 2 * weight)
 
 
 def consistent_tracks(current, neighbor, points):
@@ -110,13 +122,13 @@ def estimate_grid(current, mask, neighbors, nodes, cancelled):
         distance2 = np.sum((nodes.reshape(-1, 1, 2) - coordinates[None, :, :]) ** 2, axis=2)
         weights = np.exp(-distance2 / (2 * 36**2)) * (counts[reliable] / len(OFFSETS))
         local = (weights @ residual) / (weights.sum(axis=1, keepdims=True) + 1.5)
-        displacement += .94 * local.reshape(nodes.shape)
+        displacement += .65 * local.reshape(nodes.shape)
     cap = max(.5, 4. * min(width, height) / 540)
     norm = np.maximum(1., np.linalg.norm(displacement, axis=-1, keepdims=True) / cap)
     return (displacement / norm).astype(np.float32)
 
 
-def warp_frame(frame, field, analysis_size):
+def warp_frame(frame, field, analysis_size, box=None):
     """Apply the inverse grid to one frame, using bounded-size mapping buffers."""
     height, width = frame.shape[:2]
     aw, ah = analysis_size
@@ -133,6 +145,8 @@ def warp_frame(frame, field, analysis_size):
         edge = np.minimum(edge_x, np.minimum(y, height - 1 - y))
         taper = np.minimum(1., edge / fade)
         taper *= taper * (3 - 2 * taper)
+        if box is not None:
+            taper *= .65 * subject_weight(x, y, (width, height), box)
         map_x = x - shifts[:, :, 0] * ((width - 1) / (aw - 1)) * taper
         map_y = y - shifts[:, :, 1] * ((height - 1) / (ah - 1)) * taper
         # Preserve the existing edge and crop safely without sampling outside it.
@@ -155,7 +169,7 @@ def correct_stream(frames, output_size, cancelled):
     analysis = {}
 
     def correct_next():
-        index, frame = pending.popleft()
+        index, frame, box = pending.popleft()
         if cancelled():
             raise InterruptedError('任务已取消')
         current, mask = analysis[index]
@@ -164,13 +178,13 @@ def correct_stream(frames, output_size, cancelled):
         field = estimate_grid(current, mask, neighbors, nodes, cancelled)
         if field is None or np.max(np.abs(field)) < .02:
             return frame, False
-        return warp_frame(frame, field, (aw, ah)), True
+        return warp_frame(frame, field, (aw, ah), box), True
 
     for index, (frame, box) in enumerate(frames):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray = cv2.resize(gray, (aw, ah), interpolation=cv2.INTER_AREA)
         analysis[index] = (gray, background_mask(gray.shape, box))
-        pending.append((index, frame))
+        pending.append((index, frame, box))
         if len(pending) > RADIUS:
             yield correct_next()
     while pending:

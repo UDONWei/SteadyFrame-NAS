@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteadyFrame NAS</title>
-<link rel="stylesheet" href="style.css?v=0.8.1"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
+<link rel="stylesheet" href="style.css?v=0.8.2"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
 <main><aside><h2>选择视频</h2><button id="up">返回上一级</button><p id="folder">/</p><div id="files"></div></aside>
 <section><h2>预览与剪辑</h2><p id="hint">从左侧选择视频，首帧就绪即可点选主体或拖动选框。原视频保持只读。</p><div class="timeline"><label>定位时间（秒）<input id="seek" type="range" min="0" max="0" step="0.001" value="0"></label><input id="seekTime" aria-label="定位时间秒数" type="number" min="0" step="0.001" value="0"><button id="chooseFrame" type="button" disabled>载入此帧并选择主体</button><p id="referenceLabel">主体参考帧：0 秒</p></div>
 <div class="trim-tools">
@@ -11,12 +11,12 @@
     <span id="trimSummary" aria-live="polite"></span>
   </div>
 </div><canvas id="canvas" width="960" height="540"></canvas><video id="preview" controls preload="none" hidden></video><p>橙色框＝主体选区；绿色框＝裁切范围。视频播放预览不显示移动跟踪框，请以静态参考帧与下方放大图确认选区。</p><div class="subject-confirm"><canvas id="subjectThumb" width="320" height="180"></canvas><div><p id="selection" role="status" aria-live="polite">未选择主体</p><button id="checkSubject" type="button" disabled>重新检查主体选框</button><p>选框检查不是鸟类识别，不能保证后续全片不失跟。</p></div></div>
-<h2>防抖与导出</h2><form id="render"><div class="grid"><label>防抖方式<select id="mode"><option value="none">仅剪辑、裁切和调色</option><option value="smooth" selected>平滑运镜 · 平移 + 旋转</option><option value="translation">基础防抖 · 仅平移</option><option value="lock">固定机位 · 锁定首帧</option><option value="subject">主体跟踪 · 锁定所选主体</option></select></label>
+<h2>防抖与导出</h2><form id="render"><div class="grid"><label>防抖方式<select id="mode"><option value="none">仅剪辑、裁切和调色</option><option value="smooth" selected>平滑运镜 · 平移 + 旋转</option><option value="translation">基础防抖 · 仅平移</option><option value="lock">固定机位 · 锁定首帧</option><option value="subject">主体跟踪 · 稳住背景并跟随主体</option></select></label>
 <label>平滑半径（帧）<input id="smoothing" type="number" value="30" min="1" max="150"></label><label>剪辑入点（秒）<input id="clipStart" type="number" value="0" min="0" step="0.001"></label><label>剪辑出点（秒，留空至片尾）<input id="clipEnd" type="number" min="0" step="0.001" placeholder="片尾"></label>
-<label>减轻蠕动<select id="dewobble" aria-describedby="dewobbleHelp"><option value="false">关闭</option><option value="true">开启 · 逐帧校正</option></select></label>
+<label>减轻蠕动<select id="dewobble" aria-describedby="dewobbleHelp"><option value="false">关闭</option><option value="true">开启 · 校正背景</option></select></label>
 <label>黑边处理<select id="autoCrop"><option value="true">自动避免新增黑边（推荐）</option><option value="false">手动倍率（可能出现黑边）</option></select></label><label>自动裁切倍率上限<input id="maxAutoZoom" type="number" value="2" min="1.01" max="4" step="0.01"></label><label>分辨率（高度，保持比例）<select id="resolution"><option value="0">原生尺寸（与原片相同）</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>2160</option></select></label>
 <label>容器<select id="format"><option value="mp4">MP4</option><option value="mov">MOV</option><option value="mkv">MKV</option><option value="webm">WebM</option></select></label>
-<label>编码<select id="codec"><option value="h264">H.264（兼容优先）</option><option value="hevc">HEVC / H.265</option><option value="vp9">VP9（WebM）</option></select></label></div><p>自动模式分析整个剪辑区间，使用统一裁切倍率；运动超出倍率上限时减少防抖修正，以避免新增黑边。原片自带的黑边不会自动去除。主体跟踪中，平滑半径越大，跟踪框细抖校正越缓慢；建议先用30，再尝试60。固定机位不使用平滑半径。导出使用高质量缩小，减少细密纹理闪动。输出为 8-bit SDR，HDR 素材暂不建议使用。</p><p id="dewobbleHelp">减轻草地等背景的局部波动。用主体跟踪时，选中的主体区域会从运动估算中排除。开启后导出时间会增加。</p><fieldset class="edit-section">
+<label>编码<select id="codec"><option value="h264">H.264（兼容优先）</option><option value="hevc">HEVC / H.265</option><option value="vp9">VP9（WebM）</option></select></label></div><p>自动模式分析整个剪辑区间，使用统一裁切倍率；运动超出倍率上限时减少防抖修正，以避免新增黑边。原片自带的黑边不会自动去除。主体跟踪中，平滑半径越大，构图跟随越慢。固定机位不使用平滑半径。导出使用高质量缩小，减少细密纹理闪动。输出为 8-bit SDR，HDR 素材暂不建议使用。</p><p id="dewobbleHelp">减轻背景的局部波动。主体跟踪时，主体区域会避开局部拉伸。开启后导出时间会增加。</p><fieldset class="edit-section">
   <legend>裁切与调色</legend>
   <label class="zoom-slider"><span>最低裁切放大倍率 <output id="zoomValue" for="zoom">1.10×</output></span>
     <input id="zoom" type="range" value="1.1" min="1" max="4" step="0.01">
@@ -42,4 +42,4 @@
   </div>
   <button id="colorReset" type="button">重置调色</button>
 </fieldset><label>导出到NAS目录<input id="exportDirectory" type="text" placeholder="默认输出目录，或填写子目录"></label><p id="exportHelp"></p><button id="submit" disabled>开始防抖并导出</button></form><p id="error" role="alert"></p>
-<h2>任务记录</h2><p id="historyScope" class="history-scope">全部文件夹</p><div id="jobs"></div></section></main><script src="editor.js?v=0.8.1"></script><script src="app.js?v=0.8.1"></script></body></html>
+<h2>任务记录</h2><p id="historyScope" class="history-scope">全部文件夹</p><div id="jobs"></div></section></main><script src="editor.js?v=0.8.2"></script><script src="app.js?v=0.8.2"></script></body></html>

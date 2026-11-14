@@ -200,7 +200,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.8.1'}
+def health(): return {'status':'ok','version':'0.8.2'}
 
 @app.get('/api/export-settings')
 def export_settings():
