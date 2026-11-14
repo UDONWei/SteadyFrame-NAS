@@ -97,6 +97,10 @@ def test_hue_tone_and_clarity_controls():
     assert not np.array_equal(shifted[0, 0], color[0, 0])
     assert np.array_equal(shifted[:, 1:], color[:, 1:])
     toned = apply_color(color, None, tone_curve({'shadows': 50, 'highlights': -50}))
+    levels = tone_curve({'whites': 50, 'blacks': -50})
+    assert levels[127] == levels[128] == 0
+    assert levels[245] > levels[200] > 0
+    assert levels[10] < levels[55] < 0
     assert toned[0, 1, 0] > 40
     assert toned[0, 2, 0] < 205
     edge = np.full((12, 12, 3), 160, dtype=np.uint8)

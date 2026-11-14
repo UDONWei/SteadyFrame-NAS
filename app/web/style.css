@@ -22,9 +22,10 @@ header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}
 .edit-actions span{font-size:13px;color:#a5b8c0}
 .edit-actions button,.edit-section #colorReset{padding:5px 9px}
 .edit-colors{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px}
-.edit-colors label>span,.zoom-slider>span{display:flex;justify-content:space-between;gap:8px}
-.edit-colors output,.zoom-slider output{color:#7ce3b5;font-variant-numeric:tabular-nums}
-.edit-colors input,.zoom-slider input{margin:0;accent-color:#7ce3b5;padding:0}
+.slider-control{display:grid;grid-template-columns:minmax(0,1fr) 64px;align-items:center;gap:4px 6px}
+.slider-control label{grid-column:1/-1}
+.slider-control input[type=range]{margin:0;accent-color:#7ce3b5;padding:0}
+.slider-control input[type=number]{font-variant-numeric:tabular-nums;padding:3px 5px}
 .zoom-slider{max-width:380px;margin-bottom:10px}
 .history-scope{margin:-8px 0 8px;font-size:13px}
 .trim-tools{margin:10px 0}

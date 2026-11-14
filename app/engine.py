@@ -355,7 +355,7 @@ def stabilize(source, normalized, output, options, report, cancelled):
     poses=np.asarray(poses); poses[:,2]=np.unwrap(poses[:,2])
     desired=np.zeros_like(poses) if mode in ('none','lock','subject') else smooth(poses,options['smoothing'])
     if subject_relative is not None:
-        desired[:, :2] = -subject_framing(subject_relative, reference, options['smoothing'])
+        desired[:, :2] = -subject_framing(subject_relative, reference, options['smoothing'], size)
     check()
     crop_options = options if mode != 'none' else {**options, 'auto_crop': False}
     if mode == 'none':

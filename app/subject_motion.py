@@ -53,8 +53,8 @@ def background_step(previous, current, previous_box, current_box):
     return step
 
 
-def subject_framing(relative, reference, radius):
-    """Follow gradual changes in the subject's position in camera-stabilized space."""
+def subject_framing(relative, reference, radius, size):
+    """Hold the framing while the subject moves within a small area."""
     window = np.pad(relative, ((2, 2), (0, 0)), mode='edge')
     filtered = np.median(np.lib.stride_tricks.sliding_window_view(window, 5, axis=0), axis=2)
     offset = np.arange(-radius, radius + 1)
@@ -62,4 +62,7 @@ def subject_framing(relative, reference, radius):
     weights /= weights.sum()
     padded = np.pad(filtered, ((radius, radius), (0, 0)), mode='edge')
     path = np.stack([np.convolve(axis, weights, 'valid') for axis in padded.T], axis=1)
-    return path - path[reference]
+    displacement = path - path[reference]
+    # Small changes in posture should stay visible as subject motion, not move the camera.
+    margin = np.asarray(size) * [.048, .035]
+    return np.sign(displacement) * np.maximum(0, np.abs(displacement) - margin)

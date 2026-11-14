@@ -75,6 +75,8 @@ class ColorOptions(BaseModel):
     hue: float = Field(0, ge=-180, le=180, allow_inf_nan=False)
     highlights: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     shadows: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    whites: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    blacks: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     clarity: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
 
 
@@ -200,7 +202,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.8.2'}
+def health(): return {'status':'ok','version':'0.8.3'}
 
 @app.get('/api/export-settings')
 def export_settings():

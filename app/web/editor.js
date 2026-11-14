@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const colorKeys = ['brightness', 'contrast', 'saturation', 'warmth', 'hue', 'highlights', 'shadows', 'clarity'];
+const colorKeys = ['brightness', 'contrast', 'saturation', 'warmth', 'hue', 'highlights', 'shadows', 'whites', 'blacks', 'clarity'];
 const clampEdit = (value, low, high) => Math.min(high, Math.max(low, value));
 let cropCenter = [.5, .5];
 let cropDrag = null;
@@ -16,7 +16,7 @@ function restoreEditor(options = {}) {
   cropDrag = null;
   for (const key of colorKeys) {
     $(key).value = options.color?.[key] ?? 0;
-    showColorValue(key);
+    syncSliderNumber(key);
   }
   videoDuration = 0;
   refreshTrim();
@@ -44,6 +44,7 @@ function markTrim(id) {
   if (!videoDuration) return;
   $(id).value = $('seekTime').value;
   refreshTrim();
+  rememberEditor();
 }
 
 function applyPreviewColor(ctx, width, height, color) {
@@ -56,7 +57,7 @@ function applyPreviewColor(ctx, width, height, color) {
   const warm = 25.5 * color.warmth / 100;
   const radians = color.hue * Math.PI / 180;
   const cos = Math.cos(radians), sin = Math.sin(radians);
-  const toneNeeded = color.shadows || color.highlights;
+  const toneNeeded = color.shadows || color.highlights || color.blacks || color.whites;
   const gray = toneNeeded || color.clarity ? new Uint8Array(width * height) : null;
   for (let i = 0; i < data.length; i += 4) {
     const red = data[i], green = data[i + 1], blue = data[i + 2];
@@ -77,7 +78,8 @@ function applyPreviewColor(ctx, width, height, color) {
       const level = gray[n] / 127.5 - 1;
       const weight = Math.abs(level);
       const tone = level < 0 ? color.shadows : color.highlights;
-      const delta = Math.round(.4 * tone * weight ** 2 * (3 - 2 * weight)) +
+      const endpoint = (level < 0 ? color.blacks : color.whites) || 0;
+      const delta = Math.round(.4 * tone * weight ** 2 * (3 - 2 * weight) + .85 * endpoint * weight ** 4) +
         (blur ? Math.round((gray[n] - blur[n]) * color.clarity * .008) : 0);
       for (let channel = 0; channel < 3; channel++) data[4*n + channel] += delta;
     }
@@ -114,7 +116,7 @@ function previewCrop() {
 
 function refreshEditor() {
   const ready = Boolean(selected && photoId === selected && photo.naturalWidth);
-  $('zoomValue').textContent = (Number($('zoom').value) || 1).toFixed(2) + '×';
+  if (document.activeElement !== $('zoomNumber')) syncSliderNumber('zoom');
   $('cropReset').disabled = cropCenter.every(point => point === .5);
   $('cropSource').setAttribute('aria-disabled', String(!ready));
   cropDemo();
@@ -178,9 +180,33 @@ function moveCrop(event) {
   refreshEditor();
 }
 
-function showColorValue(key) {
-  const value = Number($(key).value);
-  $(key+'Value').textContent = (value > 0 ? '+' : '') + value + (key === 'hue' ? '°' : '');
+function syncSliderNumber(key) {
+  $(key + 'Number').value = $(key).value;
+}
+
+function bindSlider(key, update) {
+  const slider = $(key), number = $(key + 'Number');
+  slider.oninput = () => {
+    syncSliderNumber(key);
+    update();
+  };
+  number.oninput = () => {
+    if (number.value === '' || !number.validity.valid) return;
+    slider.value = number.value;
+    update();
+  };
+  number.onchange = () => {
+    if (number.value !== '' && Number.isFinite(Number(number.value))) {
+      slider.value = clampEdit(Number(number.value), Number(slider.min), Number(slider.max));
+    }
+    syncSliderNumber(key);
+    update();
+  };
+  number.onkeydown = event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    number.blur();
+  };
 }
 
 $('markIn').onclick = () => markTrim('clipStart');
@@ -189,13 +215,17 @@ $('trimReset').onclick = () => {
   $('clipStart').value = 0;
   $('clipEnd').value = '';
   refreshTrim();
+  rememberEditor();
 };
 $('clipStart').oninput = $('clipEnd').oninput = refreshTrim;
 $('cropSource').onpointerdown = startCrop;
 $('cropSource').onpointermove = moveCrop;
 $('cropSource').onpointerup = event => {
   moveCrop(event);
-  if (cropDrag?.pointer === event.pointerId) cropDrag = null;
+  if (cropDrag?.pointer === event.pointerId) {
+    cropDrag = null;
+    rememberEditor();
+  }
 };
 $('cropSource').onpointercancel = event => {
   if (cropDrag?.pointer !== event.pointerId) return;
@@ -203,15 +233,14 @@ $('cropSource').onpointercancel = event => {
   cropDrag = null;
   refreshEditor();
 };
-$('cropReset').onclick = () => { cropCenter = [.5, .5]; refreshEditor(); };
+$('cropReset').onclick = () => { cropCenter = [.5, .5]; refreshEditor(); rememberEditor(); };
 $('colorReset').onclick = () => {
   for (const key of colorKeys) {
     $(key).value = 0;
-    showColorValue(key);
+    syncSliderNumber(key);
   }
   cropDemo();
+  rememberEditor();
 };
-for (const key of colorKeys) $(key).oninput = () => {
-  showColorValue(key);
-  cropDemo();
-};
+for (const key of colorKeys) bindSlider(key, cropDemo);
+bindSlider('zoom', refreshEditor);

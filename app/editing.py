@@ -56,13 +56,15 @@ def color_matrix(grade):
 
 def tone_curve(grade):
     shadows, highlights = grade.get('shadows', 0), grade.get('highlights', 0)
-    if not (shadows or highlights):
+    blacks, whites = grade.get('blacks', 0), grade.get('whites', 0)
+    if not (shadows or highlights or blacks or whites):
         return None
     level = np.linspace(-1, 1, 256)
     dark = np.maximum(-level, 0)
     light = np.maximum(level, 0)
-    return (np.rint(.40 * (shadows * dark**2 * (3 - 2 * dark)
-                           + highlights * light**2 * (3 - 2 * light)))).astype(np.int16)
+    broad = .40 * (shadows * dark**2 * (3 - 2 * dark) + highlights * light**2 * (3 - 2 * light))
+    endpoints = .85 * (blacks * dark**4 + whites * light**4)
+    return np.rint(broad + endpoints).astype(np.int16)
 
 
 def apply_color(frame, transform, curve=None, clarity=0):
