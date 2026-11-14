@@ -72,6 +72,10 @@ class ColorOptions(BaseModel):
     contrast: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     saturation: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     warmth: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    hue: float = Field(0, ge=-180, le=180, allow_inf_nan=False)
+    highlights: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    shadows: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    clarity: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
 
 
 class Options(BaseModel):
@@ -87,12 +91,16 @@ class Options(BaseModel):
     codec: Literal['h264','hevc','vp9']='h264'
     roi: tuple[float,float,float,float] | None=None
     crop_box: tuple[float, float, float, float] | None = None
+    crop_center: tuple[float, float] | None = None
     color: ColorOptions | None = None
     start: float=Field(0,ge=0,allow_inf_nan=False)
     end: float | None=Field(None,gt=0,allow_inf_nan=False)
     reference_time: float=Field(0,ge=0,allow_inf_nan=False)
     @model_validator(mode='after')
     def validate_options(self):
+        if self.crop_center is not None:
+            if self.crop_box is not None or not all(0 <= point <= 1 for point in self.crop_center):
+                raise ValueError('裁切中心必须位于画面内，且不能与旧版裁切框同时使用')
         if self.crop_box is not None:
             x, y, w, h = self.crop_box
             if not (0 <= x < 1 and 0 <= y < 1 and .019999999 <= w and .019999999 <= h
@@ -192,7 +200,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.8.0'}
+def health(): return {'status':'ok','version':'0.8.1'}
 
 @app.get('/api/export-settings')
 def export_settings():

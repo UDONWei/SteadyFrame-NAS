@@ -15,12 +15,18 @@ header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}
 .edit-section{min-width:0;margin:20px 0;padding:12px 16px 16px;border:1px solid #42565d;border-radius:8px}
 .edit-section legend{font-weight:650;padding:0 6px}
 .edit-section .crop-demo{margin:0 0 10px;align-items:start}
-.edit-section #cropSource{cursor:crosshair}
+.edit-section #cropSource{cursor:grab}
+.edit-section #cropSource:active{cursor:grabbing}
 .edit-section #cropOutput{max-height:380px;object-fit:contain}
 .edit-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .edit-actions span{font-size:13px;color:#a5b8c0}
 .edit-actions button,.edit-section #colorReset{padding:5px 9px}
 .edit-colors{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px}
+.edit-colors label>span,.zoom-slider>span{display:flex;justify-content:space-between;gap:8px}
+.edit-colors output,.zoom-slider output{color:#7ce3b5;font-variant-numeric:tabular-nums}
+.edit-colors input,.zoom-slider input{margin:0;accent-color:#7ce3b5;padding:0}
+.zoom-slider{max-width:380px;margin-bottom:10px}
+.history-scope{margin:-8px 0 8px;font-size:13px}
 .trim-tools{margin:10px 0}
 .trim-track{height:5px;margin-bottom:8px;border-radius:3px;background:linear-gradient(to right,#33454c 0 var(--trim-in,0%),#7ce3b5 var(--trim-in,0%) var(--trim-out,100%),#33454c var(--trim-out,100%) 100%)}
 @media(max-width:650px){.edit-colors{grid-template-columns:repeat(2,minmax(0,1fr))}}

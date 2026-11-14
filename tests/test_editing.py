@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from app import engine
-from app.editing import crop_transform
+from app.editing import apply_color, color_matrix, crop_anchor, crop_transform, tone_curve
 
 
 def test_only_editing_exports_off_center_color_trim(tmp_path, monkeypatch):
@@ -65,3 +65,42 @@ def test_auto_crop_keeps_off_center_box_on_valid_pixels():
         frame = engine.render_frame(source, crop_transform(crop, zoom) @ warp,
                                     crop[2:], crop[2:], extend_edge=True)
         assert np.all(frame == 140)
+
+
+def test_moved_default_crop_preserves_output_aspect_and_minimum_zoom():
+    width, height = 320, 180
+    source = np.full((height, width, 3), (10, 40, 100), np.uint8)
+    source[:90, 160:] = (110, 150, 170)
+    zoom = 2
+    anchor = crop_anchor((1., 0.), width, height, zoom)
+    result = engine.render_frame(source, crop_transform((0, 0, width, height), zoom, anchor),
+                                 (320, 180), extend_edge=True)
+    assert result.shape == source.shape
+    assert np.all(result[10:-10, 10:-10] == np.array([110, 150, 170]))
+    poses = np.array([[0, 0, 0], [22, -18, .08], [-10, 3, -.015]])
+    warps, actual_zoom, _ = engine.plan_crop(
+        poses, np.zeros_like(poses), (width, height), (width, height),
+        dict(zoom=zoom, crop_center=(1., 0.), auto_crop=True, max_auto_zoom=2.5),
+    )
+    assert zoom <= actual_zoom <= 2.5
+    transformed = crop_transform((0, 0, width, height), actual_zoom, anchor) @ warps
+    corners = np.array([[0, 0, 1], [width-1, height-1, 1], [width-1, 0, 1], [0, height-1, 1]])
+    sampled = (np.linalg.inv(transformed) @ corners.T)[:, :2, :]
+    assert sampled.min() >= -1e-6
+    assert sampled[:, 0].max() <= width - 1 + 1e-6
+    assert sampled[:, 1].max() <= height - 1 + 1e-6
+
+
+def test_hue_tone_and_clarity_controls():
+    color = np.array([[[75, 110, 160], [40, 40, 40], [205, 205, 205]]], dtype=np.uint8)
+    shifted = apply_color(color, color_matrix({'hue': 90}))
+    assert not np.array_equal(shifted[0, 0], color[0, 0])
+    assert np.array_equal(shifted[:, 1:], color[:, 1:])
+    toned = apply_color(color, None, tone_curve({'shadows': 50, 'highlights': -50}))
+    assert toned[0, 1, 0] > 40
+    assert toned[0, 2, 0] < 205
+    edge = np.full((12, 12, 3), 160, dtype=np.uint8)
+    edge[:, :6] = 80
+    clear = apply_color(edge, None, clarity=75)
+    assert clear[6, 5, 0] < edge[6, 5, 0]
+    assert clear[6, 6, 0] > edge[6, 6, 0]
