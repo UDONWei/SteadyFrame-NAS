@@ -12,3 +12,15 @@ main>section{min-width:0}.grid>*{min-width:0}select,input{width:100%;box-sizing:
 .subject-confirm{display:grid;grid-template-columns:180px 1fr;gap:16px;align-items:start;padding:12px;border:1px solid #77532c;border-radius:8px}#subjectThumb{max-height:200px;object-fit:contain}#selection.valid{color:#7ce3b5}#selection.invalid{color:#ff9b94}#selection.checking{color:#ffb454}@media(max-width:650px){.subject-confirm{grid-template-columns:1fr}}
 .brand{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:10px}
 header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}
+.edit-section{min-width:0;margin:20px 0;padding:12px 16px 16px;border:1px solid #42565d;border-radius:8px}
+.edit-section legend{font-weight:650;padding:0 6px}
+.edit-section .crop-demo{margin:0 0 10px;align-items:start}
+.edit-section #cropSource{cursor:crosshair}
+.edit-section #cropOutput{max-height:380px;object-fit:contain}
+.edit-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.edit-actions span{font-size:13px;color:#a5b8c0}
+.edit-actions button,.edit-section #colorReset{padding:5px 9px}
+.edit-colors{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px}
+.trim-tools{margin:10px 0}
+.trim-track{height:5px;margin-bottom:8px;border-radius:3px;background:linear-gradient(to right,#33454c 0 var(--trim-in,0%),#7ce3b5 var(--trim-in,0%) var(--trim-out,100%),#33454c var(--trim-out,100%) 100%)}
+@media(max-width:650px){.edit-colors{grid-template-columns:repeat(2,minmax(0,1fr))}}

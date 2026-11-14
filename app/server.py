@@ -67,9 +67,16 @@ def export_file(r):
     if p==OUTPUT: raise HTTPException(400,'无效导出文件')
     return p
 
+class ColorOptions(BaseModel):
+    brightness: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    contrast: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    saturation: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    warmth: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+
+
 class Options(BaseModel):
     export_directory: str=Field('',max_length=2048)
-    mode: Literal['translation','smooth','lock','subject']='smooth'
+    mode: Literal['none','translation','smooth','lock','subject']='smooth'
     smoothing: int=Field(30,ge=1,le=150)
     zoom: float=Field(1.1,ge=1,le=4)
     auto_crop: bool=True
@@ -79,11 +86,18 @@ class Options(BaseModel):
     format: Literal['mp4','mov','mkv','webm']='mp4'
     codec: Literal['h264','hevc','vp9']='h264'
     roi: tuple[float,float,float,float] | None=None
+    crop_box: tuple[float, float, float, float] | None = None
+    color: ColorOptions | None = None
     start: float=Field(0,ge=0,allow_inf_nan=False)
     end: float | None=Field(None,gt=0,allow_inf_nan=False)
     reference_time: float=Field(0,ge=0,allow_inf_nan=False)
     @model_validator(mode='after')
     def validate_options(self):
+        if self.crop_box is not None:
+            x, y, w, h = self.crop_box
+            if not (0 <= x < 1 and 0 <= y < 1 and .019999999 <= w and .019999999 <= h
+                    and x + w <= 1.000000001 and y + h <= 1.000000001):
+                raise ValueError('裁切框必须位于画面内，宽高至少为原片的 2%')
         if self.end is not None and self.end<=self.start: raise ValueError('剪辑结束时间必须晚于开始时间')
         if self.mode=='subject' and (self.reference_time<self.start or (self.end is not None and self.reference_time>=self.end)): raise ValueError('主体选择帧必须位于剪辑范围内')
         if (self.format=='webm') != (self.codec=='vp9'): raise ValueError('WebM 需配合 VP9；其他容器请选择 H.264 或 HEVC')
@@ -178,7 +192,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.7.3'}
+def health(): return {'status':'ok','version':'0.8.0'}
 
 @app.get('/api/export-settings')
 def export_settings():

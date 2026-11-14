@@ -1,18 +1,43 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 let list=[],timers=new Map(),serial=0,requests=[],active=0,maxActive=0,listeners={};
-const element=()=>({value:'',hidden:false,disabled:false,append(){},replaceChildren(){},pause(){},getContext(){return {clearRect(){}}}});
+const element=()=>({value:'',hidden:false,disabled:false,style:{setProperty(){}},append(){},replaceChildren(){},pause(){},setAttribute(){},setCustomValidity(){},setPointerCapture(){},getBoundingClientRect(){return {x:0,y:0,left:0,top:0,width:1000,height:500}},getContext(){return {clearRect(){},drawImage(){},fillRect(){},strokeRect(){}}}});
 const elements=new Map();
 const document={hidden:false,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)},createElement:element,addEventListener(name,fn){listeners[name]=fn}};
 const context=vm.createContext({document,Image:class{},console,confirm:()=>false,queueMicrotask,
  setTimeout(fn){const id=++serial;timers.set(id,fn);return id},clearTimeout(id){timers.delete(id)},
  async fetch(url){requests.push(url);if(url==='/api/jobs'){active++;maxActive=Math.max(maxActive,active);await new Promise(r=>setImmediate(r));active--;}
  return {ok:true,json:async()=>url==='/api/jobs'?list:url.startsWith('/api/files')?[]:url==='/api/health'?{version:'99.4.2'}:{default:'/exports',description:'test'}};}});
-vm.runInContext(fs.readFileSync('app/web/app.js','utf8'),context);
+for (const name of ['editor.js','app.js']) {
+ vm.runInContext(fs.readFileSync('app/web/'+name,'utf8'),context);
+}
 const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));};
 (async()=>{
  await settle();assert.equal(timers.size,0);assert.equal(requests.filter(x=>x==='/api/jobs').length,1);
  assert.equal(elements.get('appVersion').textContent,'v99.4.2');
  assert.equal(elements.get('appVersion').hidden,false);
+ vm.runInContext(`
+  selected = photoId = 'fixture';
+  photo.naturalWidth = 640;
+  photo.naturalHeight = 360;
+  startCrop({clientX: 550, clientY: 50, pointerId: 1});
+  $('cropSource').onpointerup({clientX: 850, clientY: 350, pointerId: 1});
+  startCrop({clientX: 700, clientY: 200, pointerId: 2});
+  $('cropSource').onpointerup({clientX: 800, clientY: 225, pointerId: 2});
+ `,context);
+ assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(cropBox.map(v=>Math.round(v*100)))',context)),[65,15,30,60]);
+ vm.runInContext(`
+  startCrop({clientX: 950, clientY: 375, pointerId: 3});
+  $('cropSource').onpointerup({clientX: 990, clientY: 425, pointerId: 3});
+  videoDuration = 10;
+  $('seekTime').value = 2;
+  $('markIn').onclick();
+  $('seekTime').value = 6;
+  $('markOut').onclick();
+  selected = photoId = null;
+ `,context);
+ assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(cropBox.map(v=>Math.round(v*100)))',context)),[65,15,34,70]);
+ assert.equal(elements.get('clipStart').value,2);
+ assert.equal(elements.get('clipEnd').value,6);
  vm.runInContext('poll();poll();poll()',context);await settle();assert.equal(maxActive,1);assert.equal(timers.size,0);
  list=[{id:'x',path:'demo',state:'running',message:'test',progress:10}];vm.runInContext('poll()',context);await settle();assert.equal(timers.size,1);
  document.hidden=true;listeners.visibilitychange();assert.equal(timers.size,0);

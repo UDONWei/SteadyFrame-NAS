@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from .dewobble import correct_stream
+from .editing import apply_color, color_matrix, crop_pixels, crop_transform
 
 cv2.setNumThreads(2)
 FFMPEG = os.environ.get('FFMPEG', 'ffmpeg')
@@ -126,21 +127,27 @@ def matrix(p):
     c, s = np.cos(angle), np.sin(angle)
     return np.array([[c, -s, x], [s, c, y], [0, 0, 1]], dtype=np.float64)
 
-def crop_zoom(warps, width, height):
-    """Minimum fixed centered zoom whose inverse output corners stay in source pixels."""
-    center=np.array([(width-1)/2,(height-1)/2])
+def crop_zoom(warps, width, height, crop=None):
+    """Minimum fixed zoom whose inverse crop corners stay in source pixels."""
+    left, top, crop_width, crop_height = crop or (0, 0, width, height)
+    half = (np.array([crop_width, crop_height]) - 1) / 2
+    center = np.array([left, top]) + half
     inverse=np.linalg.inv(warps)
     anchor=np.einsum('nij,j->ni',inverse[:,:2,:2],center)+inverse[:,:2,2]
-    low=np.array([1.,1.]);high=np.array([width-2.,height-2.])
+    margin = 0 if crop is not None else 1
+    low = np.full(2, margin)
+    high = np.array([width - 1, height - 1]) - margin
     if np.any(anchor<=low) or np.any(anchor>=high): return float('inf')
-    corners=np.array([[0,0],[width-1,0],[width-1,height-1],[0,height-1]])
-    offsets=np.einsum('nij,kj->nki',inverse[:,:2,:2],corners-center)
+    corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * half
+    offsets=np.einsum('nij,kj->nki',inverse[:,:2,:2],corners)
     room=np.where(offsets>=0,high-anchor[:,None,:],anchor[:,None,:]-low)
     return max(1.,float(np.max(np.abs(offsets)/room)))*(1+1e-7)
 
 
 def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False):
     width,height=dimensions
+    crop_box = options.get('crop_box')
+    crop = crop_pixels(crop_box, width, height) if crop_box is not None else None
     coordinates=np.diag([width/size[0],height/size[1],1.])
     inv_coordinates=np.linalg.inv(coordinates)
     relative=np.array([matrix(t)@np.linalg.inv(matrix(p)) for p,t in zip(poses,desired)])
@@ -152,20 +159,21 @@ def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False)
         result[:,:2,2]=relative[:,:2,2]*strength
         return coordinates@result@inv_coordinates
     warps=transforms(1.)
-    requested=options['zoom'];strength=1.
+    requested = 1. if crop is not None else options['zoom']
+    strength = 1.
     if not options.get('auto_crop',True): return warps,requested,strength
     limit=max(requested,options.get('max_auto_zoom',2.))
-    needed=crop_zoom(warps,width,height)
+    needed=crop_zoom(warps,width,height,crop)
     if needed>limit:
         low,high=0.,1.
-        if crop_zoom(transforms(0.),width,height)>limit:
+        if crop_zoom(transforms(0.),width,height,crop)>limit:
             raise ValueError('自动裁切上限太低，请略微提高上限以留出插值安全边距')
         for _ in range(28):
             if cancelled(): raise InterruptedError('任务已取消')
             mid=(low+high)/2
-            if crop_zoom(transforms(mid),width,height)<=limit: low=mid
+            if crop_zoom(transforms(mid),width,height,crop)<=limit: low=mid
             else: high=mid
-        strength=low;warps=transforms(strength);needed=crop_zoom(warps,width,height)
+        strength=low;warps=transforms(strength);needed=crop_zoom(warps,width,height,crop)
     return warps,max(requested,needed),strength
 
 
@@ -222,24 +230,25 @@ def analysis_frames(source, meta, size, cancelled, start, count, reference, subj
                 yield i,frame,first_chunk and i==reference
             first_chunk=False;end=begin
 
-def render_frame(frame, transform, output_size):
+def render_frame(frame, transform, output_size, canvas_size=None, extend_edge=False):
     """Cubic subpixel warp + area reduction to limit moving high-frequency aliasing."""
-    h,w=frame.shape[:2]
+    w, h = canvas_size or (frame.shape[1], frame.shape[0])
+    border = cv2.BORDER_REPLICATE if extend_edge else cv2.BORDER_CONSTANT
     stabilized=cv2.warpAffine(frame,transform[:2],(w,h),flags=cv2.INTER_CUBIC,
-                              borderMode=cv2.BORDER_CONSTANT)
+                              borderMode=border)
     if output_size==(w,h):return stabilized
     interpolation=cv2.INTER_AREA if output_size[0]<=w and output_size[1]<=h else cv2.INTER_CUBIC
     return cv2.resize(stabilized,output_size,interpolation=interpolation)
 
 
-def subject_bounds(box, analysis_size, width, height, transform):
+def subject_bounds(box, analysis_size, width, height, transform, canvas_size):
     if box is None:
         return None
     x, y, w, h = box
     corners = np.array([[x, y], [x + w, y], [x, y + h], [x + w, y + h]])
     source_size = np.array([width, height])
     pixels = corners * (source_size / analysis_size)
-    warped = (pixels @ transform[:2, :2].T + transform[:2, 2]) / source_size
+    warped = (pixels @ transform[:2, :2].T + transform[:2, 2]) / canvas_size
     return (*warped.min(axis=0), *warped.max(axis=0))
 
 
@@ -254,6 +263,10 @@ def stabilize(source, normalized, output, options, report, cancelled):
     size = (max(2, round(w*scale)), max(2, round(h*scale)))
     mode = options['mode']
     dewobble = options.get('dewobble', False)
+    crop_box = options.get('crop_box')
+    crop = crop_pixels(crop_box, w, h)
+    crop_width, crop_height = crop[2:]
+    grade = color_matrix(options.get('color'))
     clip_start=round(options.get('start',0)*fps)/fps
     clip_end=options.get('end')
     duration=meta['frames']/fps
@@ -262,8 +275,10 @@ def stabilize(source, normalized, output, options, report, cancelled):
     if count<1: raise ValueError('剪辑范围至少需要一帧')
     reference=round((options.get('reference_time',clip_start)-clip_start)*fps)
     if mode=='subject' and not 0<=reference<count: raise ValueError('主体选择帧必须位于剪辑范围内')
-    cap=analysis_frames(source,meta,size,cancelled,clip_start,count,reference,mode=='subject')
-    poses, cumulative, tracker, start = [None]*count, np.eye(3), None, None
+    cap = (iter(()) if mode == 'none' else
+           analysis_frames(source, meta, size, cancelled, clip_start, count, reference, mode == 'subject'))
+    poses = np.zeros((count, 3)) if mode == 'none' else [None] * count
+    cumulative, tracker, start = np.eye(3), None, None
     subject_boxes = [None] * count if dewobble and mode == 'subject' else None
     processed=0
     weak_tracking=0;weak_total=0
@@ -318,15 +333,25 @@ def stabilize(source, normalized, output, options, report, cancelled):
             previous=gray
             processed+=1
             if processed%20==0: report('分析运动',min(45,processed/max(1,count)*45))
-    finally: cap.close()
+    finally:
+        if mode != 'none':
+            cap.close()
     if any(p is None for p in poses): raise ValueError('剪辑范围超出可解码的视频帧')
     poses=np.asarray(poses); poses[:,2]=np.unwrap(poses[:,2])
-    desired=np.zeros_like(poses) if mode in ('lock','subject') else smooth(poses,options['smoothing'])
+    desired=np.zeros_like(poses) if mode in ('none','lock','subject') else smooth(poses,options['smoothing'])
     check()
-    warps,zoom,strength=plan_crop(poses,desired,size,(w,h),options,cancelled)
+    crop_options = options if mode != 'none' else {**options, 'zoom': 1., 'auto_crop': False}
+    if mode == 'none':
+        warps = np.broadcast_to(np.eye(3), (count, 3, 3))
+        zoom, strength = 1., 0.
+    else:
+        warps, zoom, strength = plan_crop(poses, desired, size, (w, h), crop_options, cancelled)
     report(f'裁切 {zoom:.3f}×，保留防抖修正 {strength:.0%}',45)
     height=options['resolution']
-    ow,oh=(w//2*2,h//2*2) if height==0 else (max(2,round(w/h*height/2)*2),height)
+    ow,oh = ((crop_width//2*2, crop_height//2*2) if height==0 else
+             (max(2, round(crop_width / crop_height * height / 2) * 2), height))
+    if crop_box is not None and height and (max(ow, oh) > 7680 or ow * oh > 16_588_800):
+        raise ValueError('裁切比例与所选高度会生成过大的视频，请选择裁切后原生尺寸或较低的高度')
     codec=options['codec']; fmt=options['format']
     enc={'h264':['-c:v','libx264','-crf','18','-preset','fast'],
          'hevc':['-c:v','libx265','-crf','20','-preset','fast','-x265-params','pools=2'],
@@ -338,8 +363,8 @@ def stabilize(source, normalized, output, options, report, cancelled):
          '-c:a','libopus' if fmt=='webm' else 'aac','-af','apad','-t',f'{len(poses)/fps:.12g}']
     if fmt in ('mp4','mov'): cmd+=['-movflags','+faststart']
     cap=SourceFrames(source,meta,(w,h),cancelled,clip_start,count)
-    center_x,center_y=(w-1)/2,(h-1)/2
-    z=np.array([[zoom,0,(1-zoom)*center_x],[0,zoom,(1-zoom)*center_y],[0,0,1]])
+    z = crop_transform(crop, zoom)
+    canvas_size = (crop_width, crop_height)
     def stabilized_frames():
         for index, warp in enumerate(warps):
             check()
@@ -348,7 +373,9 @@ def stabilize(source, normalized, output, options, report, cancelled):
                 raise ValueError('第二遍解码提前结束')
             transform = z @ warp
             box = subject_boxes[index] if subject_boxes is not None else None
-            yield render_frame(frame, transform, (ow, oh)), subject_bounds(box, size, w, h, transform)
+            result = render_frame(frame, transform, (ow, oh), canvas_size,
+                                  extend_edge=crop_box is not None and options.get('auto_crop', True))
+            yield result, subject_bounds(box, size, w, h, transform, canvas_size)
 
     frames = stabilized_frames()
     corrected = correct_stream(frames, (ow, oh), cancelled) if dewobble else (
@@ -363,7 +390,7 @@ def stabilize(source, normalized, output, options, report, cancelled):
             try:
                 for i, (frame, applied) in enumerate(corrected):
                     applied_frames += int(applied)
-                    p.stdin.write(frame.tobytes())
+                    p.stdin.write(apply_color(frame, grade).tobytes())
                     if i % 20 == 0:
                         report(export_message, 45 + 54 * i / len(poses))
                 p.stdin.close()
@@ -372,4 +399,4 @@ def stabilize(source, normalized, output, options, report, cancelled):
                 if p.poll() is None: p.kill(); p.wait()
     finally: cap.release()
     check(); temp.replace(output)
-    return dict(**meta,output_width=ow,output_height=oh,effective_zoom=zoom,stabilization_strength=strength,auto_crop=options.get('auto_crop',True),retained_area=1/zoom**2,weak_tracking_frames=weak_total,resampling='cubic-area',dewobble_frames=applied_frames)
+    return dict(**meta,output_width=ow,output_height=oh,effective_zoom=zoom,stabilization_strength=strength,auto_crop=crop_options.get('auto_crop',True),retained_area=crop_width*crop_height/(w*h*zoom**2),weak_tracking_frames=weak_total,resampling='cubic-area',dewobble_frames=applied_frames)
