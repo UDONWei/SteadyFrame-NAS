@@ -160,15 +160,15 @@ def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False)
         result[:,0,0]=c;result[:,1,1]=c;result[:,0,1]=-s;result[:,1,0]=s
         result[:,:2,2]=relative[:,:2,2]*strength
         return coordinates@result@inv_coordinates
-    warps=transforms(1.)
+    strength = options.get('stabilization_percent', 100) / 100
+    warps=transforms(strength)
     requested = 1. if crop is not None else options['zoom']
     anchor = crop_anchor(center, width, height, requested) if center is not None else None
-    strength = 1.
     if not options.get('auto_crop',True): return warps,requested,strength
     limit=max(requested,options.get('max_auto_zoom',2.))
     needed=crop_zoom(warps,width,height,crop,anchor)
     if needed>limit:
-        low,high=0.,1.
+        low,high=0.,strength
         if crop_zoom(transforms(0.),width,height,crop,anchor)>limit:
             raise ValueError('自动裁切上限太低，请略微提高上限以留出插值安全边距')
         for _ in range(28):

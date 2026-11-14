@@ -75,12 +75,15 @@ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r)
  await vm.runInContext("browse('bird')",context);
  vm.runInContext(`openEditor(jobHistory[0] || {id:'draft'});
    $('zoom').value='1.72';$('hue').value='19';$('whites').value='36';$('seekTime').value='2.5';
+   $('stabilizationPercentNumber').value='75';$('stabilizationPercentNumber').oninput();
    window.scrollY=320;rememberEditor();
    savedEditor=readEditorMemory();selected=null;folder='';`,context);
  vm.runInContext('poll()',context);await settle();
  assert.equal(vm.runInContext('selected',context),'draft');
  assert.equal(vm.runInContext('folder',context),'bird');
  assert.equal(elements.get('zoom').value,'1.72');
+ assert.equal(elements.get('stabilizationPercent').value,'75');
+ assert.equal(elements.get('stabilizationPercentNumber').value,'75');
  assert.equal(elements.get('hue').value,19);
  assert.equal(elements.get('whites').value,36);
  assert.equal(elements.get('seekTime').value,'2.500');

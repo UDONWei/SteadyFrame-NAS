@@ -97,6 +97,24 @@ def test_auto_crop_prevents_new_border_pixels(offset,angle,limit):
         assert image.min()==255
 
 
+def test_partial_stabilization_preserves_motion_and_limits_crop():
+    size = (320, 180)
+    poses = np.array([[0., 0, 0], [32, 0, 0], [-18, 0, 0]])
+    desired = np.zeros_like(poses)
+    warps, zoom, strength = engine.plan_crop(
+        poses, desired, size, size, dict(zoom=1, stabilization_percent=75),
+    )
+    assert strength == .75
+    assert np.allclose(warps[:, 0, 2], [0, -24, 13.5])
+    _, full_zoom, _ = engine.plan_crop(poses, desired, size, size, dict(zoom=1))
+    assert zoom < full_zoom
+    _, limited_zoom, limited_strength = engine.plan_crop(
+        poses, desired, size, size, dict(zoom=1, stabilization_percent=75, max_auto_zoom=1.10),
+    )
+    assert limited_zoom <= 1.10
+    assert 0 < limited_strength < .75
+
+
 def test_manual_zoom_and_auto_metadata(clip,tmp_path):
     poses=np.array([[0.,0,0],[25,0,0]])
     transforms,zoom,strength=engine.plan_crop(poses,np.zeros_like(poses),(320,180),(320,180),

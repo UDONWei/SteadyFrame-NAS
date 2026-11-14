@@ -188,19 +188,19 @@ function bindSlider(key, update) {
   const slider = $(key), number = $(key + 'Number');
   slider.oninput = () => {
     syncSliderNumber(key);
-    update();
+    update?.();
   };
   number.oninput = () => {
     if (number.value === '' || !number.validity.valid) return;
     slider.value = number.value;
-    update();
+    update?.();
   };
   number.onchange = () => {
     if (number.value !== '' && Number.isFinite(Number(number.value))) {
       slider.value = clampEdit(Number(number.value), Number(slider.min), Number(slider.max));
     }
     syncSliderNumber(key);
-    update();
+    update?.();
   };
   number.onkeydown = event => {
     if (event.key !== 'Enter') return;
@@ -244,3 +244,4 @@ $('colorReset').onclick = () => {
 };
 for (const key of colorKeys) bindSlider(key, cropDemo);
 bindSlider('zoom', refreshEditor);
+bindSlider('stabilizationPercent');
