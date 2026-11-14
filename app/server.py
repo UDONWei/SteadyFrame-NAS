@@ -73,6 +73,7 @@ class Options(BaseModel):
     smoothing: int=Field(30,ge=1,le=150)
     zoom: float=Field(1.1,ge=1,le=4)
     auto_crop: bool=True
+    dewobble: bool=False
     max_auto_zoom: float=Field(2,ge=1.01,le=4)
     resolution: Literal[0,480,720,1080,1440,2160]=0
     format: Literal['mp4','mov','mkv','webm']='mp4'
@@ -177,7 +178,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.7.2'}
+def health(): return {'status':'ok','version':'0.7.3'}
 
 @app.get('/api/export-settings')
 def export_settings():

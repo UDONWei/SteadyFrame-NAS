@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .dewobble import correct_stream
+
 cv2.setNumThreads(2)
 FFMPEG = os.environ.get('FFMPEG', 'ffmpeg')
 
@@ -230,6 +232,17 @@ def render_frame(frame, transform, output_size):
     return cv2.resize(stabilized,output_size,interpolation=interpolation)
 
 
+def subject_bounds(box, analysis_size, width, height, transform):
+    if box is None:
+        return None
+    x, y, w, h = box
+    corners = np.array([[x, y], [x + w, y], [x, y + h], [x + w, y + h]])
+    source_size = np.array([width, height])
+    pixels = corners * (source_size / analysis_size)
+    warped = (pixels @ transform[:2, :2].T + transform[:2, 2]) / source_size
+    return (*warped.min(axis=0), *warped.max(axis=0))
+
+
 def stabilize(source, normalized, output, options, report, cancelled):
     # normalized retained for API compatibility; it is deliberately never opened.
     def check():
@@ -240,6 +253,7 @@ def stabilize(source, normalized, output, options, report, cancelled):
     scale = min(1., 960 / max(w, h))
     size = (max(2, round(w*scale)), max(2, round(h*scale)))
     mode = options['mode']
+    dewobble = options.get('dewobble', False)
     clip_start=round(options.get('start',0)*fps)/fps
     clip_end=options.get('end')
     duration=meta['frames']/fps
@@ -250,6 +264,7 @@ def stabilize(source, normalized, output, options, report, cancelled):
     if mode=='subject' and not 0<=reference<count: raise ValueError('主体选择帧必须位于剪辑范围内')
     cap=analysis_frames(source,meta,size,cancelled,clip_start,count,reference,mode=='subject')
     poses, cumulative, tracker, start = [None]*count, np.eye(3), None, None
+    subject_boxes = [None] * count if dewobble and mode == 'subject' else None
     processed=0
     weak_tracking=0;weak_total=0
     previous = None
@@ -281,6 +296,8 @@ def stabilize(source, normalized, output, options, report, cancelled):
                     alpha=2/(options['smoothing']+2) if delta is not None else .35
                     refined=predicted+alpha*(center-predicted)
                 poses[frame_index]=[*(refined-start),0.]
+                if subject_boxes is not None:
+                    subject_boxes[frame_index] = box
             else:
                 if previous is not None:
                     pts = cv2.goodFeaturesToTrack(previous, 300, .01, 15)
@@ -323,19 +340,36 @@ def stabilize(source, normalized, output, options, report, cancelled):
     cap=SourceFrames(source,meta,(w,h),cancelled,clip_start,count)
     center_x,center_y=(w-1)/2,(h-1)/2
     z=np.array([[zoom,0,(1-zoom)*center_x],[0,zoom,(1-zoom)*center_y],[0,0,1]])
+    def stabilized_frames():
+        for index, warp in enumerate(warps):
+            check()
+            ok, frame = cap.read()
+            if not ok:
+                raise ValueError('第二遍解码提前结束')
+            transform = z @ warp
+            box = subject_boxes[index] if subject_boxes is not None else None
+            yield render_frame(frame, transform, (ow, oh)), subject_bounds(box, size, w, h, transform)
+
+    frames = stabilized_frames()
+    corrected = correct_stream(frames, (ow, oh), cancelled) if dewobble else (
+        (frame, False) for frame, _ in frames
+    )
+    applied_frames = 0
+    export_message = '正在减轻蠕动并导出' if dewobble else '编码导出'
+    report(export_message, 45)
     try:
         with open(output.parent/'encode.log','wb') as log:
             p=subprocess.Popen([*cmd,str(temp)],stdin=subprocess.PIPE,stderr=log)
             try:
-                for i,warp in enumerate(warps):
-                    check(); ok,frame=cap.read()
-                    if not ok: raise ValueError('第二遍解码提前结束')
-                    p.stdin.write(render_frame(frame,z@warp,(ow,oh)).tobytes())
-                    if i%20==0: report('编码导出',45+54*i/len(poses))
+                for i, (frame, applied) in enumerate(corrected):
+                    applied_frames += int(applied)
+                    p.stdin.write(frame.tobytes())
+                    if i % 20 == 0:
+                        report(export_message, 45 + 54 * i / len(poses))
                 p.stdin.close()
                 if p.wait()!=0: raise ValueError((output.parent/'encode.log').read_text(errors='replace')[-1500:])
             finally:
                 if p.poll() is None: p.kill(); p.wait()
     finally: cap.release()
     check(); temp.replace(output)
-    return dict(**meta,output_width=ow,output_height=oh,effective_zoom=zoom,stabilization_strength=strength,auto_crop=options.get('auto_crop',True),retained_area=1/zoom**2,weak_tracking_frames=weak_total,resampling='cubic-area')
+    return dict(**meta,output_width=ow,output_height=oh,effective_zoom=zoom,stabilization_strength=strength,auto_crop=options.get('auto_crop',True),retained_area=1/zoom**2,weak_tracking_frames=weak_total,resampling='cubic-area',dewobble_frames=applied_frames)
