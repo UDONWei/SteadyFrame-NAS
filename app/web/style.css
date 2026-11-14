@@ -10,3 +10,5 @@ main>section{min-width:0}.grid>*{min-width:0}select,input{width:100%;box-sizing:
 .crop-demo{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}.crop-demo canvas{border-radius:5px}.crop-demo p,#cropInfo{font-size:13px;margin:4px 0}@media(max-width:650px){.crop-demo{grid-template-columns:1fr}}
 
 .subject-confirm{display:grid;grid-template-columns:180px 1fr;gap:16px;align-items:start;padding:12px;border:1px solid #77532c;border-radius:8px}#subjectThumb{max-height:200px;object-fit:contain}#selection.valid{color:#7ce3b5}#selection.invalid{color:#ff9b94}#selection.checking{color:#ffb454}@media(max-width:650px){.subject-confirm{grid-template-columns:1fr}}
+.brand{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:10px}
+header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}

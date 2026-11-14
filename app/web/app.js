@@ -95,5 +95,20 @@ $('chooseFrame').onclick=async()=>{
  }catch(e){error(e)}finally{if(selected===id)$('chooseFrame').disabled=false;}
 };
 api('/api/export-settings').then(s=>{$('exportDirectory').value=s.default;$('exportHelp').textContent=s.description;}).catch(error);
+
+async function showVersion() {
+ const label = $('appVersion');
+ try {
+  const response = await fetch('/api/health', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Health request failed');
+  const {version} = await response.json();
+  label.textContent = typeof version === 'string' && version.trim() ? `v${version.trim()}` : '版本不可用';
+ } catch {
+  label.textContent = '版本不可用';
+ }
+ label.hidden = false;
+}
+
+showVersion();
 document.addEventListener('visibilitychange',()=>{clearTimeout(timer);timer=null;if(document.hidden){pollAgain=false;$('preview').pause();}else{poll();}});
 poll();
