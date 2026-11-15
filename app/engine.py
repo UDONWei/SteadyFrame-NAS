@@ -8,8 +8,9 @@ import cv2
 import numpy as np
 
 from .dewobble import correct_stream
-from .editing import apply_color, color_matrix, crop_anchor, crop_pixels, crop_transform, tone_curve
-from .subject_motion import background_step, subject_framing
+from .editing import crop_anchor, crop_pixels, crop_transform
+from .grading import ColorGrade
+from .subject_motion import background_step, smoothed_subject_path, subject_framing
 
 cv2.setNumThreads(2)
 FFMPEG = os.environ.get('FFMPEG', 'ffmpeg')
@@ -145,7 +146,7 @@ def crop_zoom(warps, width, height, crop=None, crop_center=None):
     return max(1.,float(np.max(np.abs(offsets)/room)))*(1+1e-7)
 
 
-def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False):
+def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False, follow=None):
     width,height=dimensions
     crop_box = options.get('crop_box')
     crop = crop_pixels(crop_box, width, height) if crop_box is not None else None
@@ -164,10 +165,12 @@ def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False)
     warps=transforms(strength)
     requested = 1. if crop is not None else options['zoom']
     anchor = crop_anchor(center, width, height, requested) if center is not None else None
-    if not options.get('auto_crop',True): return warps,requested,strength
+    auto_crop = options.get('auto_crop', True)
+    if not auto_crop and follow is None:
+        return warps, requested, strength
     limit=max(requested,options.get('max_auto_zoom',2.))
     needed=crop_zoom(warps,width,height,crop,anchor)
-    if needed>limit:
+    if auto_crop and needed>limit:
         low,high=0.,strength
         if crop_zoom(transforms(0.),width,height,crop,anchor)>limit:
             raise ValueError('自动裁切上限太低，请略微提高上限以留出插值安全边距')
@@ -177,7 +180,28 @@ def plan_crop(poses, desired, size, dimensions, options, cancelled=lambda:False)
             if crop_zoom(transforms(mid),width,height,crop,anchor)<=limit: low=mid
             else: high=mid
         strength=low;warps=transforms(strength);needed=crop_zoom(warps,width,height,crop,anchor)
-    return warps,max(requested,needed),strength
+    zoom = max(requested, needed) if auto_crop else requested
+    if follow is not None:
+        follow = follow * np.array([width / size[0], height / size[1]])
+        shift = warps.copy()
+        shift[:, :2, 2] -= follow
+        if auto_crop:
+            follow_zoom = crop_zoom(shift, width, height, crop, anchor)
+            zoom = min(limit, max(zoom, follow_zoom))
+            if follow_zoom > zoom:
+                # Clamp the moving center in source coordinates, using the inverse crop corners.
+                left, top, crop_width, crop_height = crop or (0, 0, width, height)
+                half = (np.array([crop_width, crop_height]) - 1) / 2
+                center = np.array([left, top]) + half if anchor is None else anchor
+                inverse = np.linalg.inv(warps)
+                extent = np.abs(inverse[:, :2, :2]) @ (half / zoom)
+                margin = 0 if crop is not None or anchor is not None else 1
+                source_center = (inverse[:, :2, :2] @ (center + follow)[:, :, None])[:, :, 0] + inverse[:, :2, 2]
+                source_center = np.clip(source_center, extent + margin,
+                                        np.array([width - 1, height - 1]) - extent - margin)
+                shift[:, :2, 2] = center - (warps[:, :2, :2] @ source_center[:, :, None])[:, :, 0]
+        warps = shift
+    return warps, zoom, strength
 
 
 def validate_subject(frame, roi):
@@ -270,10 +294,7 @@ def stabilize(source, normalized, output, options, report, cancelled):
     crop_center = options.get('crop_center')
     crop = crop_pixels(crop_box, w, h)
     crop_width, crop_height = crop[2:]
-    colors = options.get('color') or {}
-    grade = color_matrix(colors)
-    curve = tone_curve(colors)
-    clarity = colors.get('clarity', 0)
+    grade = ColorGrade(options.get('color') or {})
     clip_start=round(options.get('start',0)*fps)/fps
     clip_end=options.get('end')
     duration=meta['frames']/fps
@@ -354,15 +375,19 @@ def stabilize(source, normalized, output, options, report, cancelled):
     if any(p is None for p in poses): raise ValueError('剪辑范围超出可解码的视频帧')
     poses=np.asarray(poses); poses[:,2]=np.unwrap(poses[:,2])
     desired=np.zeros_like(poses) if mode in ('none','lock','subject') else smooth(poses,options['smoothing'])
+    follow = None
     if subject_relative is not None:
-        desired[:, :2] = -subject_framing(subject_relative, reference, options['smoothing'], size)
+        if options.get('follow_crop', True):
+            follow = smoothed_subject_path(subject_relative, reference, max(2, min(8, options['smoothing'] // 4)))
+        else:
+            desired[:, :2] = -subject_framing(subject_relative, reference, options['smoothing'], size)
     check()
     crop_options = options if mode != 'none' else {**options, 'auto_crop': False}
     if mode == 'none':
         warps = np.broadcast_to(np.eye(3), (count, 3, 3))
         zoom, strength = (1. if crop_box is not None else options['zoom']), 0.
     else:
-        warps, zoom, strength = plan_crop(poses, desired, size, (w, h), crop_options, cancelled)
+        warps, zoom, strength = plan_crop(poses, desired, size, (w, h), crop_options, cancelled, follow)
     report(f'裁切 {zoom:.3f}×，保留防抖修正 {strength:.0%}',45)
     height=options['resolution']
     ow,oh = ((crop_width//2*2, crop_height//2*2) if height==0 else
@@ -409,7 +434,7 @@ def stabilize(source, normalized, output, options, report, cancelled):
             try:
                 for i, (frame, applied) in enumerate(corrected):
                     applied_frames += int(applied)
-                    p.stdin.write(apply_color(frame, grade, curve, clarity).tobytes())
+                    p.stdin.write(grade.apply(frame).tobytes())
                     if i % 20 == 0:
                         report(export_message, 45 + 54 * i / len(poses))
                 p.stdin.close()

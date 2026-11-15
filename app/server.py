@@ -68,16 +68,20 @@ def export_file(r):
     return p
 
 class ColorOptions(BaseModel):
+    exposure: float = Field(0, ge=-4, le=4, allow_inf_nan=False)
     brightness: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     contrast: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     saturation: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     warmth: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    tint: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    vibrance: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     hue: float = Field(0, ge=-180, le=180, allow_inf_nan=False)
     highlights: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     shadows: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     whites: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     blacks: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
     clarity: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
+    sharpness: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
 
 
 class Options(BaseModel):
@@ -87,6 +91,7 @@ class Options(BaseModel):
     zoom: float=Field(1.1,ge=1,le=4)
     auto_crop: bool=True
     dewobble: bool=False
+    follow_crop: bool=True
     stabilization_percent: int=Field(100,ge=0,le=100)
     max_auto_zoom: float=Field(2,ge=1.01,le=4)
     resolution: Literal[0,480,720,1080,1440,2160]=0
@@ -203,7 +208,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.8.4'}
+def health(): return {'status':'ok','version':'0.8.5'}
 
 @app.get('/api/export-settings')
 def export_settings():

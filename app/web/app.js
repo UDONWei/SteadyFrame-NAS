@@ -39,7 +39,7 @@ async function browse(path = '') {
 }
 const editorStorageKey = 'steadyframe.editor';
 const editorFields = ['mode', 'smoothing', 'zoom', 'resolution', 'format', 'codec',
-  'clipStart', 'clipEnd', 'autoCrop', 'dewobble', 'maxAutoZoom', 'stabilizationPercent', 'exportDirectory'];
+  'clipStart', 'clipEnd', 'autoCrop', 'dewobble', 'maxAutoZoom', 'stabilizationPercent', 'followCrop', 'exportDirectory'];
 let savedEditor = readEditorMemory();
 let prepareRequest = 0;
 let preparePending = false;
@@ -79,6 +79,7 @@ function openEditor(job, draft) {
     clipStart:options.start ?? 0, clipEnd:options.end ?? '', autoCrop:options.auto_crop ?? true,
     dewobble:options.dewobble ?? false, maxAutoZoom:options.max_auto_zoom ?? 2,
     stabilizationPercent:options.stabilization_percent ?? 100,
+    followCrop:options.follow_crop ?? true,
     exportDirectory:options.export_directory || defaultExportDirectory, ...options, ...draft?.fields
   };
   for (const key of editorFields) $(key).value = String(fields[key]);
@@ -159,7 +160,7 @@ $('canvas').onpointercancel=()=>{drag=null;draw()};
 $('checkSubject').onclick=verifySubject;$('mode').onchange=()=>{refreshSelection();refreshEditor()};
 $('up').onclick=()=>browse(folder.split('/').slice(0,-1).join('/'));
 $('format').onchange=()=>{$('codec').value=$('format').value==='webm'?'vp9':'h264'};
-$('render').onsubmit=async e=>{e.preventDefault();if($('mode').value==='subject'&&(!roi||selectionState!=='valid'||photoId!==selected)){error(Error('请先框选主体并等待检查通过'));return;}try{await api(`/api/jobs/${selected}/render`,{mode:$('mode').value,smoothing:+$('smoothing').value,zoom:+$('zoom').value,resolution:+$('resolution').value,format:$('format').value,codec:$('codec').value,roi,crop_center:cropCenter.every(point=>point===.5)?null:cropCenter,color:readColor(),start:+$('clipStart').value,end:$('clipEnd').value===''?null:+$('clipEnd').value,reference_time:referenceTime,export_directory:$('exportDirectory').value,auto_crop:$('autoCrop').value==='true',dewobble:$('dewobble').value==='true',stabilization_percent:Number($('stabilizationPercent').value),max_auto_zoom:+$('maxAutoZoom').value});$('submit').disabled=true;poll()}catch(e){error(e)}};
+$('render').onsubmit=async e=>{e.preventDefault();if($('mode').value==='subject'&&(!roi||selectionState!=='valid'||photoId!==selected)){error(Error('请先框选主体并等待检查通过'));return;}try{await api(`/api/jobs/${selected}/render`,{mode:$('mode').value,smoothing:+$('smoothing').value,zoom:+$('zoom').value,resolution:+$('resolution').value,format:$('format').value,codec:$('codec').value,roi,crop_center:cropCenter.every(point=>point===.5)?null:cropCenter,color:readColor(),start:+$('clipStart').value,end:$('clipEnd').value===''?null:+$('clipEnd').value,reference_time:referenceTime,export_directory:$('exportDirectory').value,auto_crop:$('autoCrop').value==='true',dewobble:$('dewobble').value==='true',stabilization_percent:Number($('stabilizationPercent').value),follow_crop:$('followCrop').value==='true',max_auto_zoom:+$('maxAutoZoom').value});$('submit').disabled=true;poll()}catch(e){error(e)}};
 function showJobHistory() {
 const history = $('jobs');
 $('historyScope').textContent = folder ? '/' + folder : '全部文件夹';

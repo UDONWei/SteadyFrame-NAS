@@ -10,7 +10,7 @@ const context=vm.createContext({document,window,Image:class{},console,confirm:()
  setTimeout(fn){const id=++serial;timers.set(id,fn);return id},clearTimeout(id){timers.delete(id)},
  async fetch(url){requests.push(url);if(url==='/api/jobs'){active++;maxActive=Math.max(maxActive,active);await new Promise(r=>setImmediate(r));active--;}
  return {ok:true,json:async()=>url==='/api/jobs'?list:url.startsWith('/api/files')?[]:url==='/api/health'?{version:'99.4.2'}:{default:'/exports',description:'test'}};}});
-for (const name of ['editor.js','app.js']) {
+for (const name of ['grading.js','editor.js','app.js']) {
  vm.runInContext(fs.readFileSync('app/web/'+name,'utf8'),context);
 }
 const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));};

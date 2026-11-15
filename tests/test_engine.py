@@ -115,6 +115,26 @@ def test_partial_stabilization_preserves_motion_and_limits_crop():
     assert 0 < limited_strength < .75
 
 
+def test_follow_crop_moves_at_zero_stabilization_and_stops_at_source_edge():
+    size = (320, 180)
+    poses = np.zeros((3, 3))
+    follow = np.array([[0., 0.], [25., 12.], [250., 0.]])
+    center = (.40, .50)
+    options = dict(zoom=1.6, max_auto_zoom=1.6, crop_center=center, stabilization_percent=0)
+    warps, zoom, strength = engine.plan_crop(poses, poses, size, size, options, follow=follow)
+    assert strength == 0
+    assert zoom == 1.6
+    assert np.allclose(warps[:2, :2, 2], -follow[:2])
+    assert -follow[2, 0] < warps[2, 0, 2] < warps[1, 0, 2]
+    frame = np.full((180, 320, 3), 180, np.uint8)
+    crop = (0, 0, *size)
+    anchor = engine.crop_anchor(center, *size, options['zoom'])
+    for warp in warps:
+        image = engine.render_frame(frame, engine.crop_transform(crop, zoom, anchor) @ warp,
+                                    size, extend_edge=True)
+        assert image.min() == 180
+
+
 def test_manual_zoom_and_auto_metadata(clip,tmp_path):
     poses=np.array([[0.,0,0],[25,0,0]])
     transforms,zoom,strength=engine.plan_crop(poses,np.zeros_like(poses),(320,180),(320,180),
@@ -167,7 +187,7 @@ def test_subject_turn_does_not_move_static_background(tmp_path):
         writer.release()
     output = tmp_path / 'result.mp4'
     engine.stabilize(source, None, output,
-                     dict(mode='subject', roi=(.36, .34, .29, .38), smoothing=24,
+                     dict(mode='subject', roi=(.36, .34, .29, .38), smoothing=24, follow_crop=False,
                           format='mp4', codec='h264', resolution=0, zoom=1.1),
                      lambda *_: None, lambda: False)
 

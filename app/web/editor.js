@@ -1,9 +1,11 @@
 const $ = id => document.getElementById(id);
-const colorKeys = ['brightness', 'contrast', 'saturation', 'warmth', 'hue', 'highlights', 'shadows', 'whites', 'blacks', 'clarity'];
+const colorKeys = ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
+  'warmth', 'tint', 'hue', 'vibrance', 'saturation', 'clarity', 'sharpness'];
 const clampEdit = (value, low, high) => Math.min(high, Math.max(low, value));
 let cropCenter = [.5, .5];
 let cropDrag = null;
 let videoDuration = 0;
+let showOriginalColor = false;
 
 function readColor() {
   return Object.fromEntries(colorKeys.map(key => [key, Number($(key).value) || 0]));
@@ -14,6 +16,8 @@ function restoreEditor(options = {}) {
   cropCenter = options.crop_center ?? (old ? [old[0]+old[2]/2, old[1]+old[3]/2] : [.5, .5]);
   if (old && !options.crop_center) $('zoom').value = clampEdit(1 / Math.max(old[2], old[3]), 1, 4).toFixed(2);
   cropDrag = null;
+  showOriginalColor = false;
+  updateColorComparison();
   for (const key of colorKeys) {
     $(key).value = options.color?.[key] ?? 0;
     syncSliderNumber(key);
@@ -47,65 +51,32 @@ function markTrim(id) {
   rememberEditor();
 }
 
-function applyPreviewColor(ctx, width, height, color) {
-  if (!Object.values(color).some(Boolean)) return;
-  const image = ctx.getImageData(0, 0, width, height);
-  const data = image.data;
-  const contrast = 1 + color.contrast / 100;
-  const saturation = 1 + color.saturation / 100;
-  const offset = 127.5 * (1 - contrast) + 63.75 * color.brightness / 100;
-  const warm = 25.5 * color.warmth / 100;
-  const radians = color.hue * Math.PI / 180;
-  const cos = Math.cos(radians), sin = Math.sin(radians);
-  const toneNeeded = color.shadows || color.highlights || color.blacks || color.whites;
-  const gray = toneNeeded || color.clarity ? new Uint8Array(width * height) : null;
-  for (let i = 0; i < data.length; i += 4) {
-    const red = data[i], green = data[i + 1], blue = data[i + 2];
-    const luma = .2126 * red + .7152 * green + .0722 * blue;
-    const u = saturation * (blue - luma) / 1.8556;
-    const v = saturation * (red - luma) / 1.5748;
-    const newRed = luma + 1.5748 * (sin * u + cos * v);
-    const newBlue = luma + 1.8556 * (cos * u - sin * v);
-    const newGreen = (luma - .2126 * newRed - .0722 * newBlue) / .7152;
-    data[i] = contrast * newRed + offset + warm;
-    data[i + 1] = contrast * newGreen + offset;
-    data[i + 2] = contrast * newBlue + offset - warm;
-    if (gray) gray[i/4] = Math.round(.2126 * data[i] + .7152 * data[i+1] + .0722 * data[i+2]);
-  }
-  if (gray) {
-    const blur = color.clarity ? blurLuma(gray, width, height) : null;
-    for (let n = 0; n < gray.length; n++) {
-      const level = gray[n] / 127.5 - 1;
-      const weight = Math.abs(level);
-      const tone = level < 0 ? color.shadows : color.highlights;
-      const endpoint = (level < 0 ? color.blacks : color.whites) || 0;
-      const delta = Math.round(.4 * tone * weight ** 2 * (3 - 2 * weight) + .85 * endpoint * weight ** 4) +
-        (blur ? Math.round((gray[n] - blur[n]) * color.clarity * .008) : 0);
-      for (let channel = 0; channel < 3; channel++) data[4*n + channel] += delta;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
+function updateColorComparison() {
+  const button = $('compareColor');
+  button.setAttribute('aria-pressed', String(showOriginalColor));
+  button.textContent = showOriginalColor ? '显示调色' : '查看原色';
 }
 
-function blurLuma(gray, width, height) {
-  const horizontal = new Uint16Array(gray.length);
-  const result = new Uint8Array(gray.length);
-  const weights = [1, 4, 6, 4, 1];
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let sum = 0;
-      for (let k = 0; k < 5; k++) sum += weights[k] * gray[y*width + clampEdit(x+k-2, 0, width-1)];
-      horizontal[y*width+x] = sum;
+function drawHistogram(data, ctx) {
+  const {width, height} = $('colorHistogram');
+  ctx.clearRect(0, 0, width, height);
+  if (!data) return;
+  const bins = [new Uint32Array(64), new Uint32Array(64), new Uint32Array(64)];
+  let peak = 1;
+  for (let i = 0; i < data.length; i += 16) {
+    for (let c = 0; c < 3; c++) {
+      const bin = data[i + c] >> 2;
+      peak = Math.max(peak, ++bins[c][bin]);
     }
   }
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let sum = 0;
-      for (let k = 0; k < 5; k++) sum += weights[k] * horizontal[clampEdit(y+k-2, 0, height-1)*width+x];
-      result[y*width+x] = Math.round(sum / 256);
+  const bar = width / 64;
+  for (let c = 0; c < 3; c++) {
+    ctx.fillStyle = ['#f36c7699', '#73d59c99', '#6f9ef799'][c];
+    for (let b = 0; b < 64; b++) {
+      const size = Math.sqrt(bins[c][b] / peak) * (height - 2);
+      ctx.fillRect(b * bar, height - size, Math.ceil(bar), size);
     }
   }
-  return result;
 }
 
 function previewCrop() {
@@ -118,6 +89,7 @@ function refreshEditor() {
   const ready = Boolean(selected && photoId === selected && photo.naturalWidth);
   if (document.activeElement !== $('zoomNumber')) syncSliderNumber('zoom');
   $('cropReset').disabled = cropCenter.every(point => point === .5);
+  $('followCrop').disabled = $('mode').value !== 'subject';
   $('cropSource').setAttribute('aria-disabled', String(!ready));
   cropDemo();
 }
@@ -125,15 +97,19 @@ function refreshEditor() {
 function cropDemo() {
   const source = $('cropSource'), output = $('cropOutput');
   const sc = source.getContext('2d'), oc = output.getContext('2d');
+  const histogram = $('colorHistogram').getContext('2d');
   sc.clearRect(0, 0, source.width, source.height);
   oc.clearRect(0, 0, output.width, output.height);
   if (!selected || photoId !== selected || !photo.naturalWidth) {
+    drawHistogram(null, histogram);
+    $('compareColor').disabled = true;
     $('cropInfo').textContent = '打开视频后可预览裁切和调色。';
     return;
   }
 
   source.width = photo.naturalWidth;
   source.height = photo.naturalHeight;
+  $('compareColor').disabled = false;
   const [left, top, width, height] = previewCrop();
   const x = left * source.width, y = top * source.height;
   const w = width * source.width, h = height * source.height;
@@ -149,7 +125,12 @@ function cropDemo() {
   sc.lineWidth = 3;
   sc.strokeRect(x, y, w, h);
   oc.drawImage(photo, x, y, w, h, 0, 0, output.width, output.height);
-  applyPreviewColor(oc, output.width, output.height, readColor());
+  const pixels = oc.getImageData(0, 0, output.width, output.height);
+  if (!showOriginalColor) {
+    applyPreviewColor(pixels.data, output.width, output.height, readColor());
+    oc.putImageData(pixels, 0, 0);
+  }
+  drawHistogram(pixels.data, histogram);
   if (roi) subjectOverlay(sc, [roi[0]*source.width, roi[1]*source.height, roi[2]*source.width, roi[3]*source.height]);
   $('cropInfo').textContent = `保留画面面积 ${(100 * width * height).toFixed(1)}%` +
     ($('mode').value !== 'none' && $('autoCrop').value === 'true' ? ' · 导出时按运动补偿调整安全裁切' : '');
@@ -241,6 +222,11 @@ $('colorReset').onclick = () => {
   }
   cropDemo();
   rememberEditor();
+};
+$('compareColor').onclick = () => {
+  showOriginalColor = !showOriginalColor;
+  updateColorComparison();
+  cropDemo();
 };
 for (const key of colorKeys) bindSlider(key, cropDemo);
 bindSlider('zoom', refreshEditor);

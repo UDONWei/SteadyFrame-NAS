@@ -22,6 +22,10 @@ header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}
 .edit-actions span{font-size:13px;color:#a5b8c0}
 .edit-actions button,.edit-section #colorReset{padding:5px 9px}
 .edit-colors{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px}
+.grade-group{border:0;border-top:1px solid #42565d;margin:12px 0 0;padding:5px 0;min-width:0}
+.color-reference{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0}
+.color-reference canvas{display:block;width:min(320px,65vw);height:64px;border-radius:5px}
+.color-reference p{font-size:13px;margin:0 0 3px}
 .slider-control{display:grid;grid-template-columns:minmax(0,1fr) 64px;align-items:center;gap:4px 6px}
 .slider-control label{grid-column:1/-1}
 .slider-control input[type=range]{margin:0;accent-color:#7ce3b5;padding:0}

@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from app import engine
-from app.editing import apply_color, color_matrix, crop_anchor, crop_transform, tone_curve
+from app.editing import crop_anchor, crop_transform
+from app.grading import ColorGrade, tone_table
 
 
 def test_only_editing_exports_off_center_color_trim(tmp_path, monkeypatch):
@@ -43,7 +44,9 @@ def test_only_editing_exports_off_center_color_trim(tmp_path, monkeypatch):
     try:
         ok, image = capture.read()
         assert ok
-        assert np.median(image[10:-10, 10:-10], axis=(0, 1)) == pytest.approx((112, 122, 132), abs=8)
+        target = ColorGrade({'brightness': 20, 'contrast': 10, 'saturation': -100, 'warmth': 40})
+        expected = target.apply(frames[12, :1, 160:161])[0, 0]
+        assert np.median(image[10:-10, 10:-10], axis=(0, 1)) == pytest.approx(expected, abs=8)
     finally:
         capture.release()
     engine.run(['-i', str(output), '-map', '0:a:0', '-f', 'null', '-'])
@@ -93,18 +96,31 @@ def test_moved_default_crop_preserves_output_aspect_and_minimum_zoom():
 
 def test_hue_tone_and_clarity_controls():
     color = np.array([[[75, 110, 160], [40, 40, 40], [205, 205, 205]]], dtype=np.uint8)
-    shifted = apply_color(color, color_matrix({'hue': 90}))
+    shifted = ColorGrade({'hue': 90}).apply(color)
     assert not np.array_equal(shifted[0, 0], color[0, 0])
     assert np.array_equal(shifted[:, 1:], color[:, 1:])
-    toned = apply_color(color, None, tone_curve({'shadows': 50, 'highlights': -50}))
-    levels = tone_curve({'whites': 50, 'blacks': -50})
-    assert levels[127] == levels[128] == 0
+    toned = ColorGrade({'shadows': 50, 'highlights': -50}).apply(color)
+    levels = tone_table({'whites': 50, 'blacks': -50}) - tone_table({})
+    assert max(abs(levels[127:129])) < .005
     assert levels[245] > levels[200] > 0
     assert levels[10] < levels[55] < 0
     assert toned[0, 1, 0] > 40
     assert toned[0, 2, 0] < 205
     edge = np.full((12, 12, 3), 160, dtype=np.uint8)
     edge[:, :6] = 80
-    clear = apply_color(edge, None, clarity=75)
+    clear = ColorGrade({'clarity': 75, 'sharpness': 20}).apply(edge)
     assert clear[6, 5, 0] < edge[6, 5, 0]
     assert clear[6, 6, 0] > edge[6, 6, 0]
+
+
+def test_exposure_vibrance_and_tint():
+    levels = tone_table({'exposure': 1, 'highlights': -15})
+    assert (np.diff(levels) >= 0).all()
+    assert 128 / 255 < levels[128] < levels[250] < levels[255]
+    pixels = np.array([[[105, 112, 120], [30, 115, 205], [110, 110, 110]]], np.uint8)
+    result = ColorGrade({'vibrance': 60}).apply(pixels)
+    gain = np.ptp(result.astype(float), axis=2) - np.ptp(pixels.astype(float), axis=2)
+    assert gain[0, 0] > gain[0, 1] >= 0
+    assert np.array_equal(result[0, 2], pixels[0, 2])
+    tint = ColorGrade({'tint': 30}).apply(pixels)
+    assert tint[0, 2, 1] < tint[0, 2, 0] == tint[0, 2, 2]
