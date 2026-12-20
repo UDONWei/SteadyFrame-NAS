@@ -127,6 +127,7 @@ function subjectOverlay(ctx,rect,label='已框选主体'){
  ctx.fillStyle='#15191ee6';ctx.fillRect(labelX,labelY-fs-6,textWidth+12,fs+8);ctx.fillStyle='#ffb454';ctx.fillText(label,labelX+6,labelY-2);ctx.restore();
 }
 function refreshSelection(){
+ previewViewer?.refreshSelection();
  const ready=!!selected&&photoId===selected&&!!photo.naturalWidth;
  const uses=$('mode').value==='subject';
  $('submit').disabled=!jobReady||!ready||(uses&&(!roi||selectionState!=='valid'));
@@ -153,8 +154,33 @@ async function deleteOutput(j,file){
 }
 function draw(){const c=$('canvas'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);if(photoId!==selected)return;ctx.drawImage(photo,0,0,c.width,c.height);if(roi)subjectOverlay(ctx,[roi[0]*c.width,roi[1]*c.height,roi[2]*c.width,roi[3]*c.height]);refreshEditor();refreshSelection()}
 function point(e){const r=$('canvas').getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]}
-$('canvas').onpointerdown=e=>{if(!selected||photoId!==selected)return;drag=point(e);$('canvas').setPointerCapture(e.pointerId)};
-$('canvas').onpointerup=e=>{if(!drag)return;const p=point(e);let x=Math.min(drag[0],p[0]),y=Math.min(drag[1],p[1]),w=Math.abs(p[0]-drag[0]),h=Math.abs(p[1]-drag[1]);if(w<.01||h<.01){w=.16;h=.16;x=Math.min(.84,Math.max(0,p[0]-.08));y=Math.min(.84,Math.max(0,p[1]-.08))}roi=[x,y,w,h];drag=null;selectionRequest++;selectionState='none';$('mode').value='subject';draw();rememberEditor();verifySubject()};
+function selectSubject(box) {
+  if (!selected || photoId !== selected) return;
+  roi = box;
+  drag = null;
+  selectionRequest++;
+  selectionState = 'none';
+  $('mode').value = 'subject';
+  draw();
+  rememberEditor();
+  verifySubject();
+}
+$('canvas').onpointerdown=e=>{
+  if (!selected || photoId!==selected) return;
+  if (!e.isPrimary) { drag=null; draw(); return; }
+  drag=point(e);
+  $('canvas').setPointerCapture(e.pointerId);
+};
+$('canvas').onpointerup=e=>{
+  if(!drag || !e.isPrimary) return;
+  const [x,y]=point(e);
+  const width=Math.abs(drag[0]-x), height=Math.abs(drag[1]-y);
+  if (width<.01 || height<.01) {
+    selectSubject([clampEdit(x-.08,0,.84),clampEdit(y-.08,0,.84),.16,.16]);
+  } else {
+    selectSubject([Math.min(drag[0],x),Math.min(drag[1],y),width,height]);
+  }
+};
 $('canvas').onpointermove=e=>{if(!drag)return;draw();const p=point(e),c=$('canvas');subjectOverlay(c.getContext('2d'),[Math.min(drag[0],p[0])*c.width,Math.min(drag[1],p[1])*c.height,Math.abs(p[0]-drag[0])*c.width,Math.abs(p[1]-drag[1])*c.height],'正在框选');};
 $('canvas').onpointercancel=()=>{drag=null;draw()};
 $('checkSubject').onclick=verifySubject;$('mode').onchange=()=>{refreshSelection();refreshEditor()};

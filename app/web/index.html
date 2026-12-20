@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteadyFrame NAS</title>
-<link rel="stylesheet" href="style.css?v=0.8.7"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
+<link rel="stylesheet" href="style.css?v=0.8.8"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
 <main><aside><h2>选择视频</h2><button id="up">返回上一级</button><p id="folder">/</p><div id="files"></div></aside>
 <section><h2>预览与剪辑</h2><p id="hint">从左侧选择视频，首帧就绪即可点选主体或拖动选框。原视频保持只读。</p><div class="timeline"><label>定位时间（秒）<input id="seek" type="range" min="0" max="0" step="0.001" value="0"></label><input id="seekTime" aria-label="定位时间秒数" type="number" min="0" step="0.001" value="0"><button id="chooseFrame" type="button" disabled>载入此帧并选择主体</button><p id="referenceLabel">主体参考帧：0 秒</p></div>
 <div class="trim-tools">
@@ -158,12 +158,14 @@
   <div class="viewer-toolbar">
     <button id="detailFit" type="button">适应屏幕</button>
     <output id="detailScale">1×</output>
+    <button id="detailSelect" type="button" aria-pressed="false" hidden>框选主体</button>
     <button id="detailClose" type="button" autofocus>关闭</button>
   </div>
   <div class="preview-window" id="detailWindow">
     <canvas id="detailImage" aria-label="双指缩放，长按查看原色"></canvas>
+    <div id="detailBox" hidden></div>
     <span class="original-label" hidden>原色</span>
   </div>
-  <p>双指缩放 · 单指拖动<span id="compareHint"> · 长按对比原色</span></p>
+  <p id="detailHint" role="status">双指缩放 · 单指拖动 · 长按对比原色</p>
 </dialog>
-<script src="grading.js?v=0.8.7"></script><script src="editor.js?v=0.8.7"></script><script src="preview.js?v=0.8.7"></script><script src="app.js?v=0.8.7"></script></body></html>
+<script src="grading.js?v=0.8.8"></script><script src="editor.js?v=0.8.8"></script><script src="preview.js?v=0.8.8"></script><script src="app.js?v=0.8.8"></script></body></html>

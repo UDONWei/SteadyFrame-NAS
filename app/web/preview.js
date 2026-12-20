@@ -5,7 +5,12 @@ previewViewer = (() => {
   const expanded = $('detailWindow');
   const output = $('cropOutput');
   const detail = $('detailImage');
+  const boxOverlay = $('detailBox');
+  const selectButton = $('detailSelect');
+  const hint = $('detailHint');
   const points = new Map();
+  let selecting = false;
+  let boxStart = null;
   let currentPhoto = null;
   let viewingReference = false;
   let comparing = false;
@@ -15,6 +20,54 @@ previewViewer = (() => {
 
   function stage() {
     return dialog.open ? expanded : inline;
+  }
+
+  // The canvas uses object-fit: contain. Its transformed bounds include the letterbox.
+  function imageBounds() {
+    const bounds = detail.getBoundingClientRect();
+    const fit = Math.min(bounds.width / detail.width, bounds.height / detail.height);
+    const width = detail.width * fit, height = detail.height * fit;
+    return {width, height, left: bounds.left + (bounds.width - width) / 2,
+      top: bounds.top + (bounds.height - height) / 2};
+  }
+
+  function imagePoint(event) {
+    const bounds = imageBounds();
+    return [(event.clientX - bounds.left) / bounds.width, (event.clientY - bounds.top) / bounds.height];
+  }
+
+  function selectionRect(event) {
+    const [x, y] = imagePoint(event).map(value => clampEdit(value, 0, 1));
+    return [Math.min(boxStart[0], x), Math.min(boxStart[1], y),
+            Math.abs(x - boxStart[0]), Math.abs(y - boxStart[1])];
+  }
+
+  function showBox(box) {
+    boxOverlay.hidden = !box;
+    if (!box) return;
+    const bounds = imageBounds(), view = expanded.getBoundingClientRect();
+    boxOverlay.style.left = bounds.left - view.left + box[0] * bounds.width + 'px';
+    boxOverlay.style.top = bounds.top - view.top + box[1] * bounds.height + 'px';
+    boxOverlay.style.width = box[2] * bounds.width + 'px';
+    boxOverlay.style.height = box[3] * bounds.height + 'px';
+  }
+
+  function refreshSelection() {
+    if (!dialog.open || !viewingReference || selecting) return;
+    showBox(roi);
+    const status = {checking:'正在检查主体', valid:'主体框已选定', invalid:'选框检查失败，请重新框选'};
+    hint.textContent = roi && status[selectionState] || '双指缩放 · 单指拖动';
+    if (selectionState === 'valid') hint.textContent += ' · 可拖动画面';
+  }
+
+  function setSelecting(enabled) {
+    selecting = enabled;
+    boxStart = null;
+    expanded.classList.toggle('selecting', enabled);
+    selectButton.setAttribute('aria-pressed', String(enabled));
+    selectButton.textContent = enabled ? '取消框选' : '框选主体';
+    if (enabled) hint.textContent = '单指拖出主体框 · 双指缩放会取消框选';
+    else refreshSelection();
   }
 
   function drawDetail() {
@@ -45,6 +98,7 @@ previewViewer = (() => {
     stage().classList.toggle('zoomed', scale > 1);
     $('detailScale').textContent = Number(scale.toFixed(2)) + '×';
     $('previewFit').hidden = dialog.open || scale === 1;
+    if (dialog.open && viewingReference) showBox(roi);
   }
 
   function fitScreen() {
@@ -59,19 +113,26 @@ previewViewer = (() => {
   function cancelGesture() {
     cancelTap();
     points.clear();
+    if (selecting) setSelecting(false);
     setComparison(false);
   }
 
   function openViewer(reference = false) {
     if (!currentPhoto || dialog.open) return;
     viewingReference = reference;
-    $('compareHint').hidden = reference;
+    selectButton.hidden = !reference;
+    boxOverlay.hidden = true;
+    hint.textContent = '双指缩放 · 单指拖动 · 长按对比原色';
     const oldWidth = inline.clientWidth, oldHeight = inline.clientHeight;
     const oldScale = scale, oldX = offsetX, oldY = offsetY;
     fitScreen();
     drawDetail();
     dialog.showModal();
-    if (reference) return fitScreen();
+    if (reference) {
+      fitScreen();
+      refreshSelection();
+      return;
+    }
     const ratio = Math.min(expanded.clientWidth / detail.width, expanded.clientHeight / detail.height)
       / Math.min(oldWidth / detail.width, oldHeight / detail.height);
     transform(oldScale, oldX * ratio, oldY * ratio);
@@ -84,7 +145,13 @@ previewViewer = (() => {
     points.set(event.pointerId, {x:event.clientX, y:event.clientY});
     if (points.size > 1) {
       cancelTap();
+      if (selecting) setSelecting(false);
       setComparison(false);
+      return;
+    }
+    if (selecting) {
+      const start = imagePoint(event);
+      if (start.every(value => value >= 0 && value <= 1)) boxStart = start;
       return;
     }
     tapStart = points.get(event.pointerId);
@@ -98,6 +165,11 @@ previewViewer = (() => {
     const previous = points.get(event.pointerId);
     if (!previous) return;
     const next = {x:event.clientX, y:event.clientY};
+    if (selecting) {
+      points.set(event.pointerId, next);
+      if (boxStart) showBox(selectionRect(event));
+      return;
+    }
     if (tapStart && Math.hypot(next.x - tapStart.x, next.y - tapStart.y) <= 7) return;
     cancelTap();
     points.set(event.pointerId, next);
@@ -120,6 +192,17 @@ previewViewer = (() => {
 
   function pointerEnd(event) {
     if (!points.delete(event.pointerId)) return;
+    if (selecting) {
+      const box = event.type === 'pointerup' && boxStart ? selectionRect(event) : null;
+      const bounds = imageBounds();
+      setSelecting(false);
+      if (box && box[2] * bounds.width >= 12 && box[3] * bounds.height >= 12) {
+        selectSubject(box);
+      } else if (event.type === 'pointerup') {
+        hint.textContent = '请点「框选主体」，在图像内拖出更大的框';
+      }
+      return;
+    }
     const tap = event.type === 'pointerup' && tapStart &&
       Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y) <= 7;
     cancelTap();
@@ -143,6 +226,9 @@ previewViewer = (() => {
     }
     surface.addEventListener('contextmenu', event => event.preventDefault());
   }
+  dialog.addEventListener('pointerdown', event => {
+    if (selecting && !expanded.contains(event.target) && points.size) cancelGesture();
+  }, true);
   inline.addEventListener('touchstart', event => {
     if (currentPhoto && event.touches.length > 1 && event.cancelable) event.preventDefault();
   }, {passive:false});
@@ -152,9 +238,32 @@ previewViewer = (() => {
       openViewer();
     }
   };
-  $('previewFit').onclick = $('detailFit').onclick = fitScreen;
+  // Some touch browsers suppress the first synthesized click after a pinch.
+  function bindToolbarButton(button, action) {
+    let touch = null, handledTouch = false;
+    button.onpointerdown = event => {
+      handledTouch = event.pointerType === 'touch';
+      touch = handledTouch && event.isPrimary && !points.size ? event : null;
+    };
+    button.onpointercancel = () => { touch = null; };
+    button.onpointerup = event => {
+      const start = touch;
+      touch = null;
+      if (start?.pointerId === event.pointerId && !points.size &&
+          Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 10) action();
+    };
+    button.onclick = event => {
+      if (!points.size && (!handledTouch || event.detail === 0)) action();
+    };
+  }
+  bindToolbarButton(selectButton, () => setSelecting(!selecting));
+  $('previewFit').onclick = fitScreen;
+  bindToolbarButton($('detailFit'), () => {
+    cancelGesture();
+    fitScreen();
+  });
   $('enlargeFrame').onclick = () => openViewer(true);
-  $('detailClose').onclick = () => dialog.close();
+  bindToolbarButton($('detailClose'), () => dialog.close());
   dialog.onclose = () => {
     viewingReference = false;
     cancelGesture();
@@ -166,9 +275,11 @@ previewViewer = (() => {
     if (document.hidden) cancelGesture();
   });
   window.addEventListener('resize', () => {
-    if (scale > 1) transform(scale, offsetX, offsetY);
+    cancelGesture();
+    if (dialog.open || scale > 1) transform(scale, offsetX, offsetY);
   });
   return {
+    refreshSelection,
     get comparing() { return comparing; },
     setPhoto(photo) {
       if (currentPhoto === photo) return;

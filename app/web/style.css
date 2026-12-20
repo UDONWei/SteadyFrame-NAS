@@ -41,9 +41,19 @@ html:has(#detailViewer[open]){overflow:hidden}
 #detailViewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 #detailViewer::backdrop{background:#080c0e}
 .viewer-toolbar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px}
-.viewer-toolbar button{min-height:44px;padding:6px 14px}
+.viewer-toolbar button{min-height:44px;padding:6px 14px;touch-action:manipulation}
 #detailScale{font-variant-numeric:tabular-nums;color:#7ce3b5}
 #detailWindow,#detailImage{width:100%;height:100%;min-height:0;touch-action:none}
+#detailSelect{color:#ffcc8d;border-color:#b27531}
+#detailSelect[aria-pressed=true]{background:#ffb454;color:#201406}
+#detailWindow.selecting{cursor:crosshair}
+#detailBox{position:absolute;box-sizing:border-box;border:2px solid #ffb454;box-shadow:0 0 0 1px #141310aa;pointer-events:none}
+#detailWindow.selecting #detailBox{border-style:dashed}
+@media(max-width:420px){
+  .viewer-toolbar{padding:6px;gap:4px}
+  .viewer-toolbar button{padding:6px 9px;font-size:14px}
+  #detailScale{font-size:13px}
+}
 #detailViewer p{text-align:center;font-size:13px;margin:8px 0 12px}
 .edit-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .edit-actions span{font-size:13px;color:#a5b8c0}
