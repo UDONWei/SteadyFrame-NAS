@@ -6,6 +6,7 @@ let cropCenter = [.5, .5];
 let cropDrag = null;
 let videoDuration = 0;
 let showOriginalColor = false;
+let previewViewer;
 const editPanels = ['crop', 'light', 'color', 'detail'];
 let editPanel = 'crop';
 
@@ -115,6 +116,7 @@ function refreshEditor() {
 
 function cropDemo() {
   const source = $('cropSource'), output = $('cropOutput');
+  previewViewer?.setPhoto(selected && photoId === selected ? photo : null);
   const sc = source.getContext('2d'), oc = output.getContext('2d');
   const histogram = $('colorHistogram').getContext('2d');
   sc.clearRect(0, 0, source.width, source.height);
@@ -145,7 +147,7 @@ function cropDemo() {
   sc.strokeRect(x, y, w, h);
   oc.drawImage(photo, x, y, w, h, 0, 0, output.width, output.height);
   const pixels = oc.getImageData(0, 0, output.width, output.height);
-  if (!showOriginalColor) {
+  if (!showOriginalColor && !previewViewer?.comparing) {
     applyPreviewColor(pixels.data, output.width, output.height, readColor());
     oc.putImageData(pixels, 0, 0);
   }

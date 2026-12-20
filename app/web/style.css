@@ -17,7 +17,34 @@ header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}
 .edit-section .crop-demo{margin:0 0 10px;align-items:start}
 .edit-section #cropSource{cursor:grab}
 .edit-section #cropSource:active{cursor:grabbing}
-.edit-section #cropOutput{max-height:380px;object-fit:contain}
+.edit-section #cropOutput{display:block;max-height:380px;object-fit:contain;touch-action:pan-y}
+.preview-window{
+  position:relative;overflow:hidden;background:#080c0e;border-radius:5px;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:zoom-in
+}
+.preview-window canvas{display:block;object-fit:contain;border-radius:0}
+.preview-window.zoomed{cursor:grab}
+.preview-window.zoomed:active{cursor:grabbing}
+.edit-section .preview-window.zoomed #cropOutput{touch-action:none}
+.original-label,#previewFit{
+  position:absolute;top:8px;background:#081015de;color:white;border:1px solid #718583;
+  border-radius:6px;font-size:14px;line-height:1.4
+}
+.original-label{left:8px;padding:5px 10px;pointer-events:none}
+#previewFit{right:8px;min-height:44px;padding:6px 12px}
+html:has(#detailViewer[open]){overflow:hidden}
+#detailViewer{
+  box-sizing:border-box;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;
+  margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background:#080c0e;color:#dce7e8;border:0;overscroll-behavior:contain
+}
+#detailViewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#detailViewer::backdrop{background:#080c0e}
+.viewer-toolbar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px}
+.viewer-toolbar button{min-height:44px;padding:6px 14px}
+#detailScale{font-variant-numeric:tabular-nums;color:#7ce3b5}
+#detailWindow,#detailImage{width:100%;height:100%;min-height:0;touch-action:none}
+#detailViewer p{text-align:center;font-size:13px;margin:8px 0 12px}
 .edit-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .edit-actions span{font-size:13px;color:#a5b8c0}
 .edit-actions button,.edit-section #colorReset{padding:5px 9px}
@@ -56,7 +83,7 @@ header .app-version{color:#a5b8c0;font-size:13px;white-space:nowrap}
     padding:6px 0 8px;background:#182328;border-bottom:1px solid #35474d
   }
   .grade-preview>p,.grade-group>legend{display:none}
-  .edit-section #cropOutput{display:block;max-height:34svh;touch-action:pan-y pinch-zoom}
+  .edit-section #cropOutput{max-height:34svh}
   .panel-switch{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:6px}
   .panel-switch button{min-height:44px;background:transparent;border-color:transparent;padding:5px 0}
   .panel-switch [aria-pressed=true]{background:#29483f;color:#92edc7;border-color:#549d82;font-weight:600}

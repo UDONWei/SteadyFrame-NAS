@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteadyFrame NAS</title>
-<link rel="stylesheet" href="style.css?v=0.8.6"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
+<link rel="stylesheet" href="style.css?v=0.8.7"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
 <main><aside><h2>选择视频</h2><button id="up">返回上一级</button><p id="folder">/</p><div id="files"></div></aside>
 <section><h2>预览与剪辑</h2><p id="hint">从左侧选择视频，首帧就绪即可点选主体或拖动选框。原视频保持只读。</p><div class="timeline"><label>定位时间（秒）<input id="seek" type="range" min="0" max="0" step="0.001" value="0"></label><input id="seekTime" aria-label="定位时间秒数" type="number" min="0" step="0.001" value="0"><button id="chooseFrame" type="button" disabled>载入此帧并选择主体</button><p id="referenceLabel">主体参考帧：0 秒</p></div>
 <div class="trim-tools">
@@ -8,6 +8,7 @@
     <button id="markIn" type="button" disabled>标记入点</button>
     <button id="markOut" type="button" disabled>标记出点</button>
     <button id="trimReset" type="button">恢复全片</button>
+    <button id="enlargeFrame" type="button" disabled>放大参考帧</button>
     <span id="trimSummary" aria-live="polite"></span>
   </div>
 </div><canvas id="canvas" width="960" height="540"></canvas><video id="preview" controls preload="none" hidden></video><p>橙色框＝主体选区；绿色框＝裁切范围。视频播放预览不显示移动跟踪框，请以静态参考帧与下方放大图确认选区。</p><div class="subject-confirm"><canvas id="subjectThumb" width="320" height="180"></canvas><div><p id="selection" role="status" aria-live="polite">未选择主体</p><button id="checkSubject" type="button" disabled>重新检查主体选框</button><p>选框检查不是鸟类识别，不能保证后续全片不失跟。</p></div></div>
@@ -39,7 +40,12 @@
     <div class="crop-source"><p>裁切框</p><canvas id="cropSource" width="640" height="360" aria-describedby="cropEditStatus"></canvas></div>
     <div class="grade-preview">
       <p>裁切与调色预览</p>
-      <canvas id="cropOutput" width="640" height="360" aria-label="裁切与调色预览"></canvas>
+      <div class="preview-window" id="previewWindow">
+        <canvas id="cropOutput" width="640" height="360" role="button" tabindex="0"
+                aria-label="放大裁切与调色预览，长按查看原色"></canvas>
+        <span class="original-label" hidden>原色</span>
+        <button id="previewFit" type="button" hidden>复位</button>
+      </div>
       <div class="panel-switch" role="group" aria-label="编辑工具">
         <button type="button" id="panel-crop" aria-pressed="true">裁切</button>
         <button type="button" id="panel-light" aria-pressed="false">明暗</button>
@@ -147,4 +153,17 @@
   </fieldset>
   </div>
 </fieldset><label>导出到NAS目录<input id="exportDirectory" type="text" placeholder="默认输出目录，或填写子目录"></label><p id="exportHelp"></p><button id="submit" disabled>开始防抖并导出</button></form><p id="error" role="alert"></p>
-<h2>任务记录</h2><p id="historyScope" class="history-scope">全部文件夹</p><div id="jobs"></div></section></main><script src="grading.js?v=0.8.6"></script><script src="editor.js?v=0.8.6"></script><script src="app.js?v=0.8.6"></script></body></html>
+<h2>任务记录</h2><p id="historyScope" class="history-scope">全部文件夹</p><div id="jobs"></div></section></main>
+<dialog id="detailViewer" aria-label="放大预览">
+  <div class="viewer-toolbar">
+    <button id="detailFit" type="button">适应屏幕</button>
+    <output id="detailScale">1×</output>
+    <button id="detailClose" type="button" autofocus>关闭</button>
+  </div>
+  <div class="preview-window" id="detailWindow">
+    <canvas id="detailImage" aria-label="双指缩放，长按查看原色"></canvas>
+    <span class="original-label" hidden>原色</span>
+  </div>
+  <p>双指缩放 · 单指拖动<span id="compareHint"> · 长按对比原色</span></p>
+</dialog>
+<script src="grading.js?v=0.8.7"></script><script src="editor.js?v=0.8.7"></script><script src="preview.js?v=0.8.7"></script><script src="app.js?v=0.8.7"></script></body></html>
