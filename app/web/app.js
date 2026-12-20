@@ -3,6 +3,8 @@ async function api(url,body){const r=await fetch(url,body?{method:'POST',headers
 function error(e){$('error').textContent=e.message}
 const downloads=new Map();
 let trackPlayer;
+let corrections = [];
+let sourceFps = 0;
 async function removeJob(j){if(!confirm('删除此任务及全部预览缓存和导出文件（包括NAS输出目录中的结果）？原始视频不会删除。'))return;try{await api(`/api/jobs/${j.id}/delete`,{confirmed:true});if(selected===j.id){selected=null;photoId=null;loaded=null;roi=null;$('preview').pause();$('preview').removeAttribute('src');$('preview').load();$('preview').hidden=true;$('canvas').getContext('2d').clearRect(0,0,$('canvas').width,$('canvas').height);$('submit').disabled=true;$('hint').textContent='任务已删除，请选择视频';restoreEditor();rememberEditor();}await poll();}catch(e){error(e)}}
 let folderRequest = 0;
 let folderLoading = false;
@@ -61,6 +63,7 @@ function rememberEditor() {
     state.crop_center = cropCenter;
     state.roi = roi;
     state.referenceTime = referenceTime;
+    state.corrections = corrections;
     state.seek = $('seekTime').value;
   }
   try { window.localStorage.setItem(editorStorageKey, JSON.stringify(state)); } catch {}
@@ -70,10 +73,13 @@ function openEditor(job, draft) {
   restoredScroll = null;
   drag = null;
   selected = job.id;
-  const options = job.options ?? {};
+  const options = {...job.options, ...job.tracking_edit};
   const subject = job.subject_selection || options;
   roi = draft ? draft.roi : subject.roi ?? null;
   referenceTime = draft ? draft.referenceTime : subject.reference_time ?? 0;
+  sourceFps = job.meta?.fps || 0;
+  const sameSubject = referenceTime === options.reference_time && JSON.stringify(roi) === JSON.stringify(options.roi);
+  corrections = draft?.corrections ?? (sameSubject ? options.corrections ?? [] : []);
   openingSeek = draft?.seek ?? referenceTime;
   const fields = {
     mode:'smooth', smoothing:30, zoom:1.1, resolution:0, format:'mp4', codec:'h264',
@@ -132,7 +138,7 @@ function refreshSelection(){
  trackPlayer?.refresh();
  const ready=!!selected&&photoId===selected&&!!photo.naturalWidth;
  const uses=$('mode').value==='subject';
- $('submit').disabled=!jobReady||!ready||(uses&&(!roi||selectionState!=='valid'));
+ $('submit').disabled=!jobReady||!ready||trackPlayer?.repairing||(uses&&(!roi||selectionState!=='valid'));
  $('checkSubject').disabled=!ready||!roi||selectionState==='checking';
  $('selection').className=selectionState;
  $('selection').textContent=!ready?'参考帧尚未就绪，暂不能选主体':!roi?'未框选主体：请在上方静态画面点选或拖动框选':`已框选主体 · 参考帧 ${referenceTime.toFixed(3)} 秒 · ${selectionMessage||'等待检查'}`+(uses?'':' · 当前防抖模式不使用主体框');
@@ -158,6 +164,7 @@ function draw(){const c=$('canvas'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.w
 function point(e){const r=$('canvas').getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]}
 function selectSubject(box) {
   if (!selected || photoId !== selected) return;
+  corrections = [];
   roi = box;
   drag = null;
   selectionRequest++;
@@ -189,7 +196,10 @@ $('checkSubject').onclick=verifySubject;$('mode').onchange=()=>{refreshSelection
 $('up').onclick=()=>browse(folder.split('/').slice(0,-1).join('/'));
 $('format').onchange=()=>{$('codec').value=$('format').value==='webm'?'vp9':'h264'};
 function motionOptions() {
+  const first = Math.round(Number($('clipStart').value) * sourceFps);
+  const end = $('clipEnd').value === '' ? Infinity : Math.round(Number($('clipEnd').value) * sourceFps);
   return {
+    corrections: $('mode').value === 'subject' ? corrections.filter(c => c.frame >= first && c.frame < end) : [],
     mode: $('mode').value, smoothing: Number($('smoothing').value), zoom: Number($('zoom').value),
     roi, crop_center: cropCenter.every(point => point === .5) ? null : cropCenter,
     start: Number($('clipStart').value), end: $('clipEnd').value === '' ? null : Number($('clipEnd').value),
@@ -201,6 +211,7 @@ function motionOptions() {
 
 $('render').onsubmit = async event => {
   event.preventDefault();
+  if (trackPlayer?.repairing) return;
   if ($('mode').value === 'subject' && (!roi || selectionState !== 'valid' || photoId !== selected)) {
     error(Error('请先框选主体并等待检查通过'));
     return;
@@ -239,7 +250,7 @@ let timer=null,polling=false,pollAgain=false;async function poll(){if(document.h
  jobHistory=list;showJobHistory();for(const j of list){if(j.id===selected){
  jobReady=['ready','previewing','done','failed','cancelled','interrupted'].includes(j.state)&&j.frame_ready;refreshSelection();
  $('chooseFrame').disabled=!j.meta;
- if(j.meta){$('seek').max=$('seekTime').max=Math.max(0,(j.meta.frames-1)/j.meta.fps);$('seek').step=1/j.meta.fps;videoDuration=j.meta.frames/j.meta.fps;refreshTrim();}
+ if(j.meta){sourceFps=j.meta.fps;$('seek').max=$('seekTime').max=Math.max(0,(j.meta.frames-1)/j.meta.fps);$('seek').step=1/j.meta.fps;videoDuration=j.meta.frames/j.meta.fps;refreshTrim();}
  const hasFrame=j.frame_ready || j.state==='ready';
  if(hasFrame&&loaded!==j.id){
   loaded=j.id;const id=j.id,request=++frameRequest;
@@ -285,7 +296,7 @@ $('autoCrop').onchange=cropDemo;$('maxAutoZoom').oninput=cropDemo;
 $('chooseFrame').onclick=async()=>{
  const id=selected,request=++frameRequest,time=+$('seekTime').value;
  if(!id)return;
- photoId=null;roi=null;drag=null;selectionRequest++;selectionState='none';refreshSelection();cropDemo();
+ photoId=null;roi=null;corrections=[];drag=null;selectionRequest++;selectionState='none';refreshSelection();cropDemo();
  $('chooseFrame').disabled=true;
  try{
   const r=await fetch(`/api/jobs/${id}/frame?time=${time}`);

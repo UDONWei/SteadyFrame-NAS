@@ -13,6 +13,7 @@ previewViewer = (() => {
   let selecting = false;
   let boxStart = null;
   let draftBox = null;
+  let repair = null;
   let boxDrag = null;
   let currentPhoto = null;
   let viewingReference = false;
@@ -93,11 +94,11 @@ previewViewer = (() => {
 
   function setAdjustment(enabled) {
     boxDrag = null;
-    draftBox = enabled ? [...roi] : null;
+    draftBox = enabled ? [...(repair?.box ?? roi)] : null;
     expanded.classList.toggle('adjusting', enabled);
-    adjustButton.textContent = enabled ? '完成调整' : '调整选框';
+    adjustButton.textContent = repair ? '从此帧重跟' : enabled ? '完成调整' : '调整选框';
     adjustButton.setAttribute('aria-pressed', String(enabled));
-    selectButton.textContent = enabled ? '取消调整' : '框选主体';
+    selectButton.textContent = repair ? '重新框选' : enabled ? '取消调整' : '框选主体';
     refreshSelection();
   }
 
@@ -106,7 +107,7 @@ previewViewer = (() => {
     adjustButton.hidden = !roi;
     if (draftBox) {
       if (!boxDrag) showBox(draftBox);
-      hint.textContent = '拖框内移动 · 拖四角缩放 · 框外平移';
+      hint.textContent = repair ? repair.time.toFixed(3) + ' 秒 · 拖动选框或四角' : '拖框内移动 · 拖四角缩放 · 框外平移';
       return;
     }
     showBox(roi);
@@ -121,15 +122,15 @@ previewViewer = (() => {
     expanded.classList.toggle('selecting', enabled);
     selectButton.setAttribute('aria-pressed', String(enabled));
     adjustButton.hidden = enabled || !roi;
-    selectButton.textContent = enabled ? '取消框选' : '框选主体';
+    selectButton.textContent = enabled ? '取消框选' : repair ? '重新框选' : '框选主体';
     if (enabled) hint.textContent = '单指拖出主体框 · 双指缩放会取消框选';
     else refreshSelection();
   }
 
   function drawDetail() {
-    const source = viewingReference ? currentPhoto : output;
-    detail.width = source.naturalWidth || source.width;
-    detail.height = source.naturalHeight || source.height;
+    const source = repair?.video ?? (viewingReference ? currentPhoto : output);
+    detail.width = source.videoWidth || source.naturalWidth || source.width;
+    detail.height = source.videoHeight || source.naturalHeight || source.height;
     detail.getContext('2d').drawImage(source, 0, 0);
   }
 
@@ -274,7 +275,10 @@ previewViewer = (() => {
       const bounds = imageBounds();
       setSelecting(false);
       if (box && box[2] * bounds.width >= 12 && box[3] * bounds.height >= 12) {
-        selectSubject(box);
+        if (repair) {
+          draftBox = box;
+          refreshSelection();
+        } else selectSubject(box);
       } else if (event.type === 'pointerup') {
         hint.textContent = '请点「框选主体」，在图像内拖出更大的框';
       }
@@ -334,10 +338,17 @@ previewViewer = (() => {
     };
   }
   bindToolbarButton(selectButton, () => {
-    if (draftBox) setAdjustment(false);
+    if (repair) setSelecting(!selecting);
+    else if (draftBox) setAdjustment(false);
     else setSelecting(!selecting);
   });
   bindToolbarButton(adjustButton, () => {
+    if (repair && draftBox) {
+      const box = draftBox;
+      dialog.close();
+      repair.apply(box);
+      return;
+    }
     if (!draftBox) {
       if (roi && !selecting) setAdjustment(true);
       return;
@@ -355,6 +366,7 @@ previewViewer = (() => {
   bindToolbarButton($('detailClose'), () => dialog.close());
   dialog.onclose = () => {
     viewingReference = false;
+    repair = null;
     if (draftBox) setAdjustment(false);
     cancelGesture();
     expanded.querySelector('.original-label').hidden = true;
@@ -370,6 +382,12 @@ previewViewer = (() => {
   });
   return {
     refreshSelection,
+    correctFrame(video, box, time, apply) {
+      if (!currentPhoto || dialog.open) return;
+      repair = {video, box, time, apply};
+      openViewer(true);
+      setAdjustment(true);
+    },
     get comparing() { return comparing; },
     setPhoto(photo) {
       if (currentPhoto === photo) return;

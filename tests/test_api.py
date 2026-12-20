@@ -69,11 +69,46 @@ def test_tracking_preview_on_trimmed_clip_and_cache(client, monkeypatch):
     with monkeypatch.context() as patcher:
         patcher.setattr(engine, 'tracking_preview', lambda *a: pytest.fail('cached trajectory recomputed'))
         assert client.post(url, json={**options, 'color':{'brightness':20}}).json() == data
+    repair = {'frame':20, 'roi':[.36, .3, .23, .4]}
+    assert client.post(url, json={**options, 'repair':{**repair,'frame':30}}).status_code == 400
+    with monkeypatch.context() as patcher:
+        starts = []
+        original_reader = engine.SourceFrames
+
+        def record_reader(*args):
+            starts.append(args[4])
+            return original_reader(*args)
+
+        patcher.setattr(engine, 'SourceFrames', record_reader)
+        fixed = get_track({**options, 'repair':repair})
+        assert starts == pytest.approx([20/12])
+    assert fixed['frames'][:14] == data['frames'][:14]
+    assert fixed['frames'][14][:4] == pytest.approx(repair['roi'], abs=.006)
+    assert len(fixed['frames']) == len(data['frames'])
+    later = {'frame':26, 'roi':[.39, .31, .22, .38]}
+    twice = get_track({**options,'corrections':[repair],'repair':later})
+    assert twice['frames'][:20] == fixed['frames'][:20]
+    assert twice['corrections'] == [repair,later]
+    saved = next(j for j in client.get('/api/jobs').json() if j['id'] == job['id'])
+    assert saved['tracking_edit']['corrections'] == [repair, later]
+    with monkeypatch.context() as patcher:
+        patcher.setattr(engine, 'analyze_motion', lambda *a, **k: pytest.fail('export retracked a reviewed clip'))
+        request = {**options,'corrections':twice['corrections']}
+        assert client.post(f"/api/jobs/{job['id']}/render",json=request).status_code == 200
+        done = wait_job(client, job['id'], 'done')
+        assert engine.inspect(server.export_file(done['results'][0]))['frames'] == 24
+    reliable = engine.subject_step
     monkeypatch.setattr(engine, 'subject_step', lambda *a: None)
     broken = get_track({**options, 'zoom':1.9})
     assert broken['lost'] == [7, 17]
     assert broken['weak'] == [8, 9, 10, 11, 13, 14, 15, 16]
     assert broken['first'] == 8 and len(broken['frames']) == 9
+    monkeypatch.setattr(engine, 'subject_step', reliable)
+    resumed = get_track({**options,'zoom':1.9,'repair':later})
+    assert resumed['frames'][8:17] == broken['frames']
+    assert resumed['lost'] == [7]
+    assert all(row is not None for row in resumed['frames'][17:])
+    assert resumed['weak'] == broken['weak']
     path.touch()
     assert client.post(url, json=options).status_code == 409
 

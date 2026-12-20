@@ -430,7 +430,7 @@ def analyze_motion(source, options, report, cancelled, preview=False):
                       warps, zoom, strength, subject_boxes, weak, lost, first, count)
 
 
-def tracking_preview(source, options, report, cancelled):
+def track_section(source, options, report, cancelled):
     """Project each frame's output corners back onto the uncropped player."""
     plan = analyze_motion(source, options, report, cancelled, preview=True)
     width, height = plan.crop[2:]
@@ -446,13 +446,102 @@ def tracking_preview(source, options, report, cancelled):
         boxes = np.array(plan.boxes[start:start+512]) / [aw, ah, aw, ah]
         frames.extend(np.column_stack((boxes, polygon.reshape(-1, 8))).round(6).tolist())
     return dict(state='ready', start=plan.clip_start, fps=plan.meta['fps'], count=plan.count,
+                zoom=plan.zoom, strength=plan.strength,
                 first=plan.first, frames=frames, weak=sorted(plan.weak), lost=sorted(plan.lost))
 
 
-def stabilize(source, normalized, output, options, report, cancelled):
+def splice_tracking(source, options, previous, correction, report, cancelled, end=None):
+    """Keep the reviewed prefix and only backfill missing frames adjacent to the cut."""
+    fps = previous['fps']
+    origin = round(previous['start'] * fps)
+    cut = correction['frame'] - origin
+    count = previous['count']
+    if not 0 <= cut < count:
+        raise ValueError('修正帧必须在剪辑范围内')
+    rows = [None] * previous['first'] + previous['frames']
+    rows.extend([None] * (count - len(rows)))
+    start = cut
+    while start and rows[start - 1] is None:
+        start -= 1
+    stop = count if end is None else end - origin
+    segment = dict(options, start=(origin + start) / fps, end=(origin + stop) / fps,
+                   reference_time=correction['frame'] / fps, roi=correction['roi'])
+    # Match the previous crop scale so the corrected frame does not jump in size.
+    if start and options.get('auto_crop', True) and not options.get('crop_box'):
+        zoom = previous.get('zoom')
+        if zoom is None:
+            row = rows[start - 1]
+            meta = inspect(source)
+            aspect = (meta['height'] - 1) / (meta['width'] - 1)
+            zoom = 1 / np.hypot(row[6] - row[4], (row[7] - row[5]) * aspect)
+        segment.update(zoom=zoom, max_auto_zoom=zoom)
+    tail = track_section(source, segment, report, cancelled)
+    first = start + tail['first']
+    if first == start and start:
+        # Ease the new framing in from the last good crop. Keep the full subject
+        # correction from the first frame and bound the crop inside the source.
+        old_center = np.array(rows[start-1][4:]).reshape(4, 2).mean(axis=0)
+        new_center = np.array(tail['frames'][0][4:]).reshape(4, 2).mean(axis=0)
+        duration = max(1, round(.4 * fps))
+        for i, row in enumerate(tail['frames'][:duration]):
+            corners = np.array(row[4:]).reshape(4, 2)
+            weight = (1 + np.cos(np.pi * i / duration)) / 2
+            shift = weight * (old_center - new_center)
+            if options.get('auto_crop', True):
+                shift = np.clip(shift, -corners.min(axis=0), 1 - corners.max(axis=0))
+            row[4:] = (corners + shift).round(6).ravel().tolist()
+    rows = rows[:start] + [None] * tail['first'] + tail['frames']
+    result = dict(previous, first=0, frames=rows, zoom=tail['zoom'],
+                  strength=min(previous.get('strength', 1), tail['strength']))
+    for key in ('weak', 'lost'):
+        result[key] = [i for i in previous[key] if i < start] + [i + start for i in tail[key]]
+    return result
+
+
+def tracking_preview(source, options, report, cancelled, previous=None):
+    points = options.get('corrections') or []
+    if previous is not None:
+        return splice_tracking(source, options, previous, points[-1], report, cancelled)
+    data = track_section(source, options, report, cancelled)
+    for i, point in enumerate(points):
+        end = points[i+1]['frame'] if i+1 < len(points) else None
+        data = splice_tracking(source, options, data, point, report, cancelled, end)
+    return data
+
+
+def corrected_plan(source, options, data):
+    """Reconstruct the actual source-to-export transforms from the reviewed polygons."""
+    meta = inspect(source)
+    w, h = meta['width'], meta['height']
+    fps = meta['fps']
+    if data['lost'] or data['first'] or len(data['frames']) != data['count'] or any(row is None for row in data['frames']):
+        missing = next((i for i, row in enumerate(data['frames']) if row is None), len(data['frames']))
+        index = min(data['lost'], default=missing)
+        raise ValueError(f"请先修正 {data['start'] + index / fps:.3f} 秒附近的跟踪中断")
+    crop = crop_pixels(options.get('crop_box'), w, h)
+    cw, ch = crop[2:]
+    rows = np.asarray(data['frames'], dtype=np.float64)
+    corners = rows[:, 4:].reshape(-1, 4, 2) * [w - 1, h - 1]
+    inverse = np.repeat(np.eye(3)[None], len(rows), axis=0)
+    inverse[:, :2, 0] = (corners[:, 1] - corners[:, 0]) / (cw - 1)
+    inverse[:, :2, 1] = (corners[:, 3] - corners[:, 0]) / (ch - 1)
+    inverse[:, :2, 2] = corners[:, 0]
+    scale = min(1., 960 / max(w, h))
+    size = (max(2, round(w * scale)), max(2, round(h * scale)))
+    boxes = (rows[:, :4] * [*size, *size]).round().astype(int).tolist()
+    return MotionPlan(meta, size, data['start'], crop, np.eye(3), np.linalg.inv(inverse),
+                      data['zoom'], data['strength'], boxes, data['weak'], [], 0, data['count'])
+
+
+def stabilize(source, normalized, output, options, report, cancelled, *, reviewed=None):
     def check():
         if cancelled(): raise InterruptedError('任务已取消')
-    plan = analyze_motion(source, options, report, cancelled)
+    if options['mode'] == 'subject' and options.get('corrections'):
+        check()
+        data = reviewed or tracking_preview(source, options, report, cancelled)
+        plan = corrected_plan(source, options, data)
+    else:
+        plan = analyze_motion(source, options, report, cancelled)
     meta, size, clip_start = plan.meta, plan.size, plan.clip_start
     w, h, fps = meta['width'], meta['height'], meta['fps']
     mode = options['mode']

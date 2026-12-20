@@ -86,7 +86,20 @@ class ColorOptions(BaseModel):
     sharpness: float = Field(0, ge=-100, le=100, allow_inf_nan=False)
 
 
+class Correction(BaseModel):
+    frame: int = Field(ge=0)
+    roi: tuple[float, float, float, float]
+
+    @model_validator(mode='after')
+    def validate_box(self):
+        x, y, w, h = self.roi
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1-x and 0 < h <= 1-y):
+            raise ValueError('修正框必须在画面内')
+        return self
+
+
 class Options(BaseModel):
+    corrections: list[Correction] = Field(default_factory=list)
     export_directory: str=Field('',max_length=2048)
     mode: Literal['none','translation','smooth','lock','subject']='smooth'
     smoothing: int=Field(30,ge=1,le=150)
@@ -108,6 +121,8 @@ class Options(BaseModel):
     reference_time: float=Field(0,ge=0,allow_inf_nan=False)
     @model_validator(mode='after')
     def validate_options(self):
+        if any(a.frame >= b.frame for a, b in zip(self.corrections, self.corrections[1:])):
+            raise ValueError('修正帧必须按时间递增')
         if self.crop_center is not None:
             if self.crop_box is not None or not all(0 <= point <= 1 for point in self.crop_center):
                 raise ValueError('裁切中心必须位于画面内，且不能与旧版裁切框同时使用')
@@ -124,6 +139,10 @@ class Options(BaseModel):
             x,y,w,h=self.roi
             if not (0<=x<1 and 0<=y<1 and 0<w<=1-x and 0<h<=1-y): raise ValueError('无效主体框')
         return self
+
+class TrackingRequest(Options):
+    repair: Correction | None = None
+
 
 class Prepare(BaseModel):
     path: str
@@ -185,8 +204,14 @@ def render_worker(id,options):
         j=getjob(id)
         if not unchanged(j): raise ValueError('原视频已改变，请重新选择视频')
         output=DATA/id/('result-'+uuid.uuid4().hex+'.'+options['format'])
+        reviewed = None
+        if options['mode'] == 'subject' and options.get('corrections'):
+            path = tracking_path(j, motion_settings(options))
+            if path.is_file():
+                reviewed = json.loads(path.read_bytes())
         meta=engine.stabilize(source(j['path']),DATA/id/'preview.mp4',output,options,
-            lambda message,progress:update(id,message=message,progress=round(progress,1)),events[id].is_set)
+            lambda message,progress:update(id,message=message,progress=round(progress,1)),events[id].is_set,
+            reviewed=reviewed)
         if not unchanged(j): raise ValueError('原视频已改变，未发布导出结果')
         destination=export_directory(options.get('export_directory',''))
         destination.mkdir(parents=True,exist_ok=True)
@@ -210,7 +235,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.9.0'}
+def health(): return {'status':'ok','version':'0.9.1'}
 
 @app.get('/api/export-settings')
 def export_settings():
@@ -320,14 +345,40 @@ def check_subject(id: str, body: SubjectSelection):
         tracker=engine.cv2.TrackerCSRT_create()
         if tracker.init(frame,box) is False: raise ValueError('主体跟踪初始化失败')
         with lock:
-            getjob(id)
-            update(id,subject_selection=body.model_dump())
+            saved = getjob(id).get('tracking_edit')
+            if saved and (tuple(saved['roi']) != body.roi or saved['reference_time'] != body.reference_time):
+                saved = None
+            update(id,subject_selection=body.model_dump(),tracking_edit=saved)
         return {'valid':True,'features':count,'reference_time':index/meta['fps'],
                 'message':'已接收选框，参考帧纹理检查通过；请确认框内是目标主体'}
     except ValueError as e: raise HTTPException(400,str(e))
     finally:
         if reader:reader.release()
         frame_lock.release()
+
+def motion_settings(options):
+    fields = ('mode','roi','reference_time','start','end','smoothing','zoom','auto_crop',
+              'max_auto_zoom','crop_box','crop_center','follow_crop','stabilization_percent')
+    settings = {key: options[key] for key in fields}
+    if options.get('corrections'):
+        settings['corrections'] = options['corrections']
+    return settings
+
+
+def tracking_path(job, settings):
+    signature = json.dumps([1, job['fingerprint'], settings], sort_keys=True)
+    key = hashlib.sha256(signature.encode()).hexdigest()
+    return DATA / job['id'] / f'tracking-{key}.json'
+
+
+def validate_frames(job, options, points):
+    meta = job['meta']
+    fps = meta['fps']
+    first = round(options.start * fps)
+    end = meta['frames'] if options.end is None else min(meta['frames'], round(options.end * fps))
+    if any(not first <= point.frame < end for point in points):
+        raise HTTPException(400, '修正帧超出剪辑范围')
+
 
 def stop_tracking(id):
     task = tracking_tasks.pop(id, None)
@@ -344,7 +395,9 @@ def track_worker(id, task, job, options):
         if task['stop'].is_set():
             return
         report('', 0)
-        data = engine.tracking_preview(source(job['path']), options, report, task['stop'].is_set)
+        previous = json.loads(task['base'].read_bytes()) if task['base'] else None
+        data = engine.tracking_preview(source(job['path']), options, report, task['stop'].is_set, previous)
+        data['corrections'] = options.get('corrections', [])
         payload = json.dumps(data, separators=(',', ':'), allow_nan=False).encode()
         with lock:
             if task['stop'].is_set():
@@ -358,6 +411,8 @@ def track_worker(id, task, job, options):
                 temporary.replace(task['path'])
             finally:
                 temporary.unlink(missing_ok=True)
+            if previous is not None:
+                update(id, tracking_edit=options)
             task.update(state='ready', progress=100)
             for cached in folder.glob('tracking-*.json'):
                 if cached != task['path']:
@@ -374,20 +429,27 @@ def tracking_status(task):
 
 
 @app.post('/api/jobs/{id}/tracking')
-def start_tracking(id: str, options: Options):
+def start_tracking(id: str, options: TrackingRequest):
     if options.mode != 'subject':
         raise HTTPException(400, '请先选择主体跟踪')
     with lock:
         job = getjob(id)
         if not job.get('preview_ready') or not (DATA/id/'preview.mp4').is_file() or not unchanged(job):
             raise HTTPException(409, '请等待播放预览就绪，或重新打开视频')
-        settings = options.model_dump(include={'mode','roi','reference_time','start','end','smoothing',
-            'zoom','auto_crop','max_auto_zoom','crop_box','crop_center','follow_crop','stabilization_percent'})
-        signature = json.dumps([1, job['fingerprint'], settings], sort_keys=True)
-        key = hashlib.sha256(signature.encode()).hexdigest()
-        path = DATA / id / f'tracking-{key}.json'
+        validate_frames(job, options, options.corrections)
+        settings = motion_settings(options.model_dump())
+        base = None
+        if options.repair is not None:
+            base = tracking_path(job, settings)
+            point = options.repair
+            validate_frames(job, options, [point])
+            settings['corrections'] = [c.model_dump() for c in options.corrections if c.frame < point.frame]
+            settings['corrections'].append(point.model_dump())
+        path = tracking_path(job, settings)
         if path.is_file():
             return Response(path.read_bytes(), media_type='application/json')
+        if base and not base.is_file():
+            raise HTTPException(409, '之前的轨迹已更新，请重新检查跟踪后再修正')
         task = tracking_tasks.get(id)
         if task and task['state'] in ('running','queued') and task['path'] == path:
             return tracking_status(task)
@@ -396,7 +458,7 @@ def start_tracking(id: str, options: Options):
         if sum(t['state'] in ('running','queued') for k,t in tracking_tasks.items() if k != id) >= 4:
             raise HTTPException(429, '跟踪预览队列已满，请稍后再试')
         stop_tracking(id)
-        task = dict(token=uuid.uuid4().hex, path=path, stop=threading.Event(),
+        task = dict(token=uuid.uuid4().hex, path=path, base=base, stop=threading.Event(),
                     state='queued', message='', progress=0)
         tracking_tasks[id] = task
         pool.submit(track_worker, id, task, job, settings)
@@ -429,6 +491,8 @@ def render(id: str,options: Options):
         if sum(x['state'] in ('preparing','previewing','queued','running') for x in jobs.values())>=4 and j['state']!='previewing': raise HTTPException(429,'任务队列已满')
         if j.get('meta') and options.start>=j['meta']['frames']/j['meta']['fps']: raise HTTPException(400,'剪辑起点超出视频范围')
         if not unchanged(j): raise HTTPException(409,'原视频已改变，请重新选择视频以更新缓存')
+        if options.corrections:
+            validate_frames(j, options, options.corrections)
         destination=export_directory(options.export_directory)
         try:
             destination.mkdir(parents=True,exist_ok=True)
@@ -436,7 +500,7 @@ def render(id: str,options: Options):
         except OSError: raise HTTPException(400,'输出目录无法写入，请检查NAS目录权限和挂载')
         stop_tracking(id)
         events[id].clear()
-        update(id,state='queued',progress=0,message='等待原片导出',options=options.model_dump())
+        update(id,state='queued',progress=0,message='等待原片导出',options=options.model_dump(),tracking_edit=None)
         preview_stops[id].set(); pool.submit(render_worker,id,options.model_dump())
     return getjob(id)
 

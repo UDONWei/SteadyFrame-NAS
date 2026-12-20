@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteadyFrame NAS</title>
-<link rel="stylesheet" href="style.css?v=0.9.0"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
+<link rel="stylesheet" href="style.css?v=0.9.1"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
 <main><aside><h2>选择视频</h2><button id="up">返回上一级</button><p id="folder">/</p><div id="files"></div></aside>
 <section><h2>预览与剪辑</h2><p id="hint">从左侧选择视频，首帧就绪即可点选主体或拖动选框。原视频保持只读。</p><div class="timeline"><label>定位时间（秒）<input id="seek" type="range" min="0" max="0" step="0.001" value="0"></label><input id="seekTime" aria-label="定位时间秒数" type="number" min="0" step="0.001" value="0"><button id="chooseFrame" type="button" disabled>载入此帧并选择主体</button><p id="referenceLabel">主体参考帧：0 秒</p></div>
 <div class="trim-tools">
@@ -22,6 +22,7 @@
       <label><input type="checkbox" id="trackEnabled" checked>显示跟踪框</label>
       <button id="checkTrack" type="button">检查跟踪</button>
       <button id="jumpTrack" type="button" hidden>定位异常</button>
+      <button id="repairTrack" type="button" hidden>修正当前帧</button>
     </div>
     <button id="largePlayer" type="button" aria-pressed="false">放大播放</button>
   </div>
@@ -190,4 +191,4 @@
     <button id="adjustBox" type="button" aria-pressed="false" hidden>调整选框</button>
   </div>
 </dialog>
-<script src="grading.js?v=0.9.0"></script><script src="editor.js?v=0.9.0"></script><script src="preview.js?v=0.9.0"></script><script src="app.js?v=0.9.0"></script><script src="tracking.js?v=0.9.0"></script></body></html>
+<script src="grading.js?v=0.9.1"></script><script src="editor.js?v=0.9.1"></script><script src="preview.js?v=0.9.1"></script><script src="app.js?v=0.9.1"></script><script src="tracking.js?v=0.9.1"></script></body></html>
