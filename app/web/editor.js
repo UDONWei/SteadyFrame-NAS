@@ -6,6 +6,25 @@ let cropCenter = [.5, .5];
 let cropDrag = null;
 let videoDuration = 0;
 let showOriginalColor = false;
+const editPanels = ['crop', 'light', 'color', 'detail'];
+let editPanel = 'crop';
+
+function selectEditPanel(panel) {
+  if (!editPanels.includes(panel)) return;
+  editPanel = panel;
+  $('editLayout').setAttribute('data-panel', panel);
+  for (const name of editPanels) {
+    $('panel-' + name).setAttribute('aria-pressed', String(name === panel));
+  }
+}
+
+for (const name of editPanels) {
+  $('panel-' + name).onclick = () => {
+    selectEditPanel(name);
+    $('editLayout').scrollIntoView({block: 'start'});
+    rememberEditor();
+  };
+}
 
 function readColor() {
   return Object.fromEntries(colorKeys.map(key => [key, Number($(key).value) || 0]));

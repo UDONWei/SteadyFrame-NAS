@@ -53,7 +53,7 @@ function readEditorMemory() {
 
 function rememberEditor() {
   if (savedEditor || preparePending) return;
-  const state = {folder, selected, scroll: restoredScroll ?? window.scrollY};
+  const state = {folder, selected, editPanel, scroll: restoredScroll ?? window.scrollY};
   if (selected) {
     state.fields = Object.fromEntries(editorFields.map(key => [key, $(key).value]));
     state.color = readColor();
@@ -177,6 +177,7 @@ for(const j of visible){const row=document.createElement('div');row.className='j
 let timer=null,polling=false,pollAgain=false;async function poll(){if(document.hidden)return;if(polling){pollAgain=true;return;}polling=true;clearTimeout(timer);timer=null;try{const list=await api('/api/jobs');
  const restore = savedEditor;
  if (restore && !preparePending) {
+  selectEditPanel(restore.editPanel);
   const job = list.find(item => item.id === restore.selected);
   if (job) openEditor(job, restore);
   restoredScroll = Number.isFinite(restore.scroll) ? restore.scroll : null;

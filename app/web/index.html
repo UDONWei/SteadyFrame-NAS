@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteadyFrame NAS</title>
-<link rel="stylesheet" href="style.css?v=0.8.5"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
+<link rel="stylesheet" href="style.css?v=0.8.6"><body><header><div class="brand"><b>SteadyFrame <span>NAS</span></b><span id="appVersion" class="app-version" aria-live="polite" hidden></span></div><small>视频防抖工作台 · 本地 CPU 处理</small></header>
 <main><aside><h2>选择视频</h2><button id="up">返回上一级</button><p id="folder">/</p><div id="files"></div></aside>
 <section><h2>预览与剪辑</h2><p id="hint">从左侧选择视频，首帧就绪即可点选主体或拖动选框。原视频保持只读。</p><div class="timeline"><label>定位时间（秒）<input id="seek" type="range" min="0" max="0" step="0.001" value="0"></label><input id="seekTime" aria-label="定位时间秒数" type="number" min="0" step="0.001" value="0"><button id="chooseFrame" type="button" disabled>载入此帧并选择主体</button><p id="referenceLabel">主体参考帧：0 秒</p></div>
 <div class="trim-tools">
@@ -23,6 +23,7 @@
 <label>容器<select id="format"><option value="mp4">MP4</option><option value="mov">MOV</option><option value="mkv">MKV</option><option value="webm">WebM</option></select></label>
 <label>编码<select id="codec"><option value="h264">H.264（兼容优先）</option><option value="hevc">HEVC / H.265</option><option value="vp9">VP9（WebM）</option></select></label></div><p>自动模式分析整个剪辑区间，使用统一裁切倍率；运动超出倍率上限时减少防抖修正，以避免新增黑边。原片自带的黑边不会自动去除。主体跟踪中，平滑半径越大，构图跟随越慢。固定机位不使用平滑半径。导出使用高质量缩小，减少细密纹理闪动。输出为 8-bit SDR，HDR 素材暂不建议使用。</p><p id="dewobbleHelp">降低防抖强度可保留一些原片运动。树叶或草地出现拉扯时，可关闭「减轻蠕动」对照效果。</p><fieldset class="edit-section">
   <legend>裁切与调色</legend>
+  <div id="editLayout" data-panel="crop">
     <div class="slider-control zoom-slider">
       <label for="zoom">最低裁切放大倍率（×）</label>
       <input id="zoom" type="range" min="1" max="4" step="0.01" value="1.1">
@@ -35,8 +36,17 @@
     </select>
   </label>
   <div class="crop-demo">
-    <div><p>裁切框</p><canvas id="cropSource" width="640" height="360" aria-describedby="cropEditStatus"></canvas></div>
-    <div><p>裁切与调色预览</p><canvas id="cropOutput" width="640" height="360"></canvas></div>
+    <div class="crop-source"><p>裁切框</p><canvas id="cropSource" width="640" height="360" aria-describedby="cropEditStatus"></canvas></div>
+    <div class="grade-preview">
+      <p>裁切与调色预览</p>
+      <canvas id="cropOutput" width="640" height="360" aria-label="裁切与调色预览"></canvas>
+      <div class="panel-switch" role="group" aria-label="编辑工具">
+        <button type="button" id="panel-crop" aria-pressed="true">裁切</button>
+        <button type="button" id="panel-light" aria-pressed="false">明暗</button>
+        <button type="button" id="panel-color" aria-pressed="false">颜色</button>
+        <button type="button" id="panel-detail" aria-pressed="false">细节</button>
+      </div>
+    </div>
   </div>
   <div class="edit-actions">
     <button id="cropReset" type="button" disabled>裁切框居中</button>
@@ -50,7 +60,7 @@
       <button id="colorReset" type="button">重置调色</button>
     </div>
   </div>
-  <fieldset class="grade-group">
+  <fieldset class="grade-group" id="lightControls">
     <legend>明暗</legend>
     <div class="grid edit-colors">
       <div class="slider-control">
@@ -90,7 +100,7 @@
       </div>
     </div>
   </fieldset>
-  <fieldset class="grade-group">
+  <fieldset class="grade-group" id="colorControls">
     <legend>颜色</legend>
     <div class="grid edit-colors">
       <div class="slider-control">
@@ -120,7 +130,7 @@
       </div>
     </div>
   </fieldset>
-  <fieldset class="grade-group">
+  <fieldset class="grade-group" id="detailControls">
     <legend>细节</legend>
     <div class="grid edit-colors">
       <div class="slider-control">
@@ -135,5 +145,6 @@
       </div>
     </div>
   </fieldset>
+  </div>
 </fieldset><label>导出到NAS目录<input id="exportDirectory" type="text" placeholder="默认输出目录，或填写子目录"></label><p id="exportHelp"></p><button id="submit" disabled>开始防抖并导出</button></form><p id="error" role="alert"></p>
-<h2>任务记录</h2><p id="historyScope" class="history-scope">全部文件夹</p><div id="jobs"></div></section></main><script src="grading.js?v=0.8.5"></script><script src="editor.js?v=0.8.5"></script><script src="app.js?v=0.8.5"></script></body></html>
+<h2>任务记录</h2><p id="historyScope" class="history-scope">全部文件夹</p><div id="jobs"></div></section></main><script src="grading.js?v=0.8.6"></script><script src="editor.js?v=0.8.6"></script><script src="app.js?v=0.8.6"></script></body></html>
