@@ -7,10 +7,13 @@ previewViewer = (() => {
   const detail = $('detailImage');
   const boxOverlay = $('detailBox');
   const selectButton = $('detailSelect');
+  const adjustButton = $('adjustBox');
   const hint = $('detailHint');
   const points = new Map();
   let selecting = false;
   let boxStart = null;
+  let draftBox = null;
+  let boxDrag = null;
   let currentPhoto = null;
   let viewingReference = false;
   let comparing = false;
@@ -52,12 +55,64 @@ previewViewer = (() => {
     boxOverlay.style.height = box[3] * bounds.height + 'px';
   }
 
+  function startAdjustment(event) {
+    const [x, y] = imagePoint(event);
+    const [left, top, width, height] = draftBox;
+    const bounds = imageBounds();
+    const dx = (x - left) * bounds.width, dy = (y - top) * bounds.height;
+    const w = width * bounds.width, h = height * bounds.height;
+    const inside = dx >= 0 && dx <= w && dy >= 0 && dy <= h;
+    // Keep the middle draggable even if the touch targets overlap on a small box.
+    const corner = Math.min(Math.abs(dx), Math.abs(dx - w)) <= (inside ? Math.min(22, w / 3) : 22)
+      && Math.min(Math.abs(dy), Math.abs(dy - h)) <= (inside ? Math.min(22, h / 3) : 22);
+    if (!corner && !inside) return;
+    boxDrag = {x, y, corner, west: dx < w / 2, north: dy < h / 2, threshold: event.pointerType === 'touch' ? 4 : 1};
+  }
+
+  function adjustedBox(event) {
+    const [x, y] = imagePoint(event);
+    const dx = x - boxDrag.x, dy = y - boxDrag.y;
+    const [left, top, width, height] = draftBox;
+    const bounds = imageBounds();
+    if (Math.hypot(dx * bounds.width, dy * bounds.height) < boxDrag.threshold) return draftBox;
+    if (!boxDrag.corner) {
+      const x0 = clampEdit(left + dx, 0, 1 - width);
+      const y0 = clampEdit(top + dy, 0, 1 - height);
+      return [x0, y0, Math.min(width, 1 - x0), Math.min(height, 1 - y0)];
+    }
+    const analysisScale = Math.min(1, 960 / Math.max(detail.width, detail.height));
+    const minW = Math.min(width, Math.max(16 / bounds.width, 9 / (detail.width * analysisScale)));
+    const minH = Math.min(height, Math.max(16 / bounds.height, 9 / (detail.height * analysisScale)));
+    const right = left + width, bottom = top + height;
+    const x0 = boxDrag.west ? clampEdit(left + dx, 0, right - minW) : left;
+    const y0 = boxDrag.north ? clampEdit(top + dy, 0, bottom - minH) : top;
+    const x1 = boxDrag.west ? right : clampEdit(right + dx, left + minW, 1);
+    const y1 = boxDrag.north ? bottom : clampEdit(bottom + dy, top + minH, 1);
+    return [x0, y0, x1 - x0, y1 - y0];
+  }
+
+  function setAdjustment(enabled) {
+    boxDrag = null;
+    draftBox = enabled ? [...roi] : null;
+    expanded.classList.toggle('adjusting', enabled);
+    adjustButton.textContent = enabled ? '完成调整' : '调整选框';
+    adjustButton.setAttribute('aria-pressed', String(enabled));
+    selectButton.textContent = enabled ? '取消调整' : '框选主体';
+    refreshSelection();
+  }
+
   function refreshSelection() {
     if (!dialog.open || !viewingReference || selecting) return;
+    adjustButton.hidden = !roi;
+    if (draftBox) {
+      if (!boxDrag) showBox(draftBox);
+      hint.textContent = '拖框内移动 · 拖四角缩放 · 框外平移';
+      return;
+    }
     showBox(roi);
-    const status = {checking:'正在检查主体', valid:'主体框已选定', invalid:'选框检查失败，请重新框选'};
+    const status = {checking:'正在检查主体', valid:'主体框已选定', invalid:'选框检查失败，请调整选框'};
     hint.textContent = roi && status[selectionState] || '双指缩放 · 单指拖动';
-    if (selectionState === 'valid') hint.textContent += ' · 可拖动画面';
+    if (roi && selectionState === 'valid') hint.textContent += ' · 可拖动画面';
   }
 
   function setSelecting(enabled) {
@@ -65,6 +120,7 @@ previewViewer = (() => {
     boxStart = null;
     expanded.classList.toggle('selecting', enabled);
     selectButton.setAttribute('aria-pressed', String(enabled));
+    adjustButton.hidden = enabled || !roi;
     selectButton.textContent = enabled ? '取消框选' : '框选主体';
     if (enabled) hint.textContent = '单指拖出主体框 · 双指缩放会取消框选';
     else refreshSelection();
@@ -98,7 +154,7 @@ previewViewer = (() => {
     stage().classList.toggle('zoomed', scale > 1);
     $('detailScale').textContent = Number(scale.toFixed(2)) + '×';
     $('previewFit').hidden = dialog.open || scale === 1;
-    if (dialog.open && viewingReference) showBox(roi);
+    if (dialog.open && viewingReference) showBox(draftBox || roi);
   }
 
   function fitScreen() {
@@ -113,6 +169,8 @@ previewViewer = (() => {
   function cancelGesture() {
     cancelTap();
     points.clear();
+    boxDrag = null;
+    if (draftBox) showBox(draftBox);
     if (selecting) setSelecting(false);
     setComparison(false);
   }
@@ -120,6 +178,8 @@ previewViewer = (() => {
   function openViewer(reference = false) {
     if (!currentPhoto || dialog.open) return;
     viewingReference = reference;
+    dialog.classList.toggle('reference', reference);
+    adjustButton.hidden = true;
     selectButton.hidden = !reference;
     boxOverlay.hidden = true;
     hint.textContent = '双指缩放 · 单指拖动 · 长按对比原色';
@@ -145,6 +205,8 @@ previewViewer = (() => {
     points.set(event.pointerId, {x:event.clientX, y:event.clientY});
     if (points.size > 1) {
       cancelTap();
+      boxDrag = null;
+      if (draftBox) showBox(draftBox);
       if (selecting) setSelecting(false);
       setComparison(false);
       return;
@@ -152,6 +214,10 @@ previewViewer = (() => {
     if (selecting) {
       const start = imagePoint(event);
       if (start.every(value => value >= 0 && value <= 1)) boxStart = start;
+      return;
+    }
+    if (draftBox) {
+      startAdjustment(event);
       return;
     }
     tapStart = points.get(event.pointerId);
@@ -165,6 +231,11 @@ previewViewer = (() => {
     const previous = points.get(event.pointerId);
     if (!previous) return;
     const next = {x:event.clientX, y:event.clientY};
+    if (boxDrag) {
+      points.set(event.pointerId, next);
+      showBox(adjustedBox(event));
+      return;
+    }
     if (selecting) {
       points.set(event.pointerId, next);
       if (boxStart) showBox(selectionRect(event));
@@ -192,6 +263,12 @@ previewViewer = (() => {
 
   function pointerEnd(event) {
     if (!points.delete(event.pointerId)) return;
+    if (boxDrag) {
+      if (event.type === 'pointerup') draftBox = adjustedBox(event);
+      boxDrag = null;
+      showBox(draftBox);
+      return;
+    }
     if (selecting) {
       const box = event.type === 'pointerup' && boxStart ? selectionRect(event) : null;
       const bounds = imageBounds();
@@ -227,7 +304,7 @@ previewViewer = (() => {
     surface.addEventListener('contextmenu', event => event.preventDefault());
   }
   dialog.addEventListener('pointerdown', event => {
-    if (selecting && !expanded.contains(event.target) && points.size) cancelGesture();
+    if ((selecting || boxDrag) && !expanded.contains(event.target) && points.size) cancelGesture();
   }, true);
   inline.addEventListener('touchstart', event => {
     if (currentPhoto && event.touches.length > 1 && event.cancelable) event.preventDefault();
@@ -256,7 +333,19 @@ previewViewer = (() => {
       if (!points.size && (!handledTouch || event.detail === 0)) action();
     };
   }
-  bindToolbarButton(selectButton, () => setSelecting(!selecting));
+  bindToolbarButton(selectButton, () => {
+    if (draftBox) setAdjustment(false);
+    else setSelecting(!selecting);
+  });
+  bindToolbarButton(adjustButton, () => {
+    if (!draftBox) {
+      if (roi && !selecting) setAdjustment(true);
+      return;
+    }
+    const result = draftBox;
+    setAdjustment(false);
+    if (result.some((value, i) => Math.abs(value - roi[i]) > 1e-8)) selectSubject(result);
+  });
   $('previewFit').onclick = fitScreen;
   bindToolbarButton($('detailFit'), () => {
     cancelGesture();
@@ -266,6 +355,7 @@ previewViewer = (() => {
   bindToolbarButton($('detailClose'), () => dialog.close());
   dialog.onclose = () => {
     viewingReference = false;
+    if (draftBox) setAdjustment(false);
     cancelGesture();
     expanded.querySelector('.original-label').hidden = true;
     fitScreen();

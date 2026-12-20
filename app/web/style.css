@@ -49,6 +49,23 @@ html:has(#detailViewer[open]){overflow:hidden}
 #detailWindow.selecting{cursor:crosshair}
 #detailBox{position:absolute;box-sizing:border-box;border:2px solid #ffb454;box-shadow:0 0 0 1px #141310aa;pointer-events:none}
 #detailWindow.selecting #detailBox{border-style:dashed}
+.viewer-footer{display:flex;align-items:center;justify-content:center;gap:8px;padding:4px 10px}
+#detailViewer .viewer-footer p{margin:0}
+#detailViewer.reference .viewer-footer{min-height:48px}
+#adjustBox{flex:none;min-height:44px;padding:6px 12px;font-size:15px;touch-action:manipulation;color:#ffcc8d;border-color:#b27531}
+#adjustBox[aria-pressed=true]{color:#201406;background:#ffb454}
+#detailBox .corner{display:none}
+#detailWindow.adjusting #detailBox{pointer-events:auto;cursor:move;background:#ffb4540c}
+#detailWindow.adjusting .corner{
+  display:block;position:absolute;width:16px;height:16px;
+  border:2px solid #fff1d9;background:#e89331;border-radius:50%;box-shadow:0 1px 4px #0009
+}
+#detailBox .nw,#detailBox .ne{top:-12px}
+#detailBox .sw,#detailBox .se{bottom:-12px}
+#detailBox .nw,#detailBox .sw{left:-12px}
+#detailBox .ne,#detailBox .se{right:-12px}
+#detailBox .nw,#detailBox .se{cursor:nwse-resize}
+#detailBox .ne,#detailBox .sw{cursor:nesw-resize}
 @media(max-width:420px){
   .viewer-toolbar{padding:6px;gap:4px}
   .viewer-toolbar button{padding:6px 9px;font-size:14px}
