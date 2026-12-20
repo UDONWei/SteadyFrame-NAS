@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -38,6 +39,7 @@ lock=threading.RLock()
 jobs={}
 events={}
 preview_stops={}
+tracking_tasks = {}
 EXT={'.mp4','.mov','.mkv','.avi','.mts','.m2ts','.webm','.m4v','.mpg','.mpeg','.ts','.wmv','.flv','.3gp'}
 
 def source(path):
@@ -208,7 +210,7 @@ def render_worker(id,options):
     except Exception as e: update(id,state='cancelled' if events[id].is_set() else 'failed',message=str(e))
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.8.9'}
+def health(): return {'status':'ok','version':'0.9.0'}
 
 @app.get('/api/export-settings')
 def export_settings():
@@ -327,6 +329,98 @@ def check_subject(id: str, body: SubjectSelection):
         if reader:reader.release()
         frame_lock.release()
 
+def stop_tracking(id):
+    task = tracking_tasks.pop(id, None)
+    if task:
+        task['stop'].set()
+
+
+def track_worker(id, task, job, options):
+    def report(message, progress):
+        with lock:
+            task.update(state='running', progress=min(99, round(progress * 100 / 45)))
+
+    try:
+        if task['stop'].is_set():
+            return
+        report('', 0)
+        data = engine.tracking_preview(source(job['path']), options, report, task['stop'].is_set)
+        payload = json.dumps(data, separators=(',', ':'), allow_nan=False).encode()
+        with lock:
+            if task['stop'].is_set():
+                return
+            if not unchanged(job):
+                raise ValueError('原视频已改变，请重新选择视频')
+            folder = DATA / id
+            temporary = folder / 'tracking.tmp'
+            try:
+                temporary.write_bytes(payload)
+                temporary.replace(task['path'])
+            finally:
+                temporary.unlink(missing_ok=True)
+            task.update(state='ready', progress=100)
+            for cached in folder.glob('tracking-*.json'):
+                if cached != task['path']:
+                    cached.unlink(missing_ok=True)
+    except Exception as exc:
+        with lock:
+            task.update(state='failed', message=str(exc))
+
+
+def tracking_status(task):
+    if task['state'] == 'ready':
+        return Response(task['path'].read_bytes(), media_type='application/json')
+    return {k:task[k] for k in ('state', 'token', 'message', 'progress')}
+
+
+@app.post('/api/jobs/{id}/tracking')
+def start_tracking(id: str, options: Options):
+    if options.mode != 'subject':
+        raise HTTPException(400, '请先选择主体跟踪')
+    with lock:
+        job = getjob(id)
+        if not job.get('preview_ready') or not (DATA/id/'preview.mp4').is_file() or not unchanged(job):
+            raise HTTPException(409, '请等待播放预览就绪，或重新打开视频')
+        settings = options.model_dump(include={'mode','roi','reference_time','start','end','smoothing',
+            'zoom','auto_crop','max_auto_zoom','crop_box','crop_center','follow_crop','stabilization_percent'})
+        signature = json.dumps([1, job['fingerprint'], settings], sort_keys=True)
+        key = hashlib.sha256(signature.encode()).hexdigest()
+        path = DATA / id / f'tracking-{key}.json'
+        if path.is_file():
+            return Response(path.read_bytes(), media_type='application/json')
+        task = tracking_tasks.get(id)
+        if task and task['state'] in ('running','queued') and task['path'] == path:
+            return tracking_status(task)
+        if job['state'] in ACTIVE:
+            raise HTTPException(409, '请在当前视频处理完成后检查跟踪')
+        if sum(t['state'] in ('running','queued') for k,t in tracking_tasks.items() if k != id) >= 4:
+            raise HTTPException(429, '跟踪预览队列已满，请稍后再试')
+        stop_tracking(id)
+        task = dict(token=uuid.uuid4().hex, path=path, stop=threading.Event(),
+                    state='queued', message='', progress=0)
+        tracking_tasks[id] = task
+        pool.submit(track_worker, id, task, job, settings)
+        return tracking_status(task)
+
+
+@app.get('/api/jobs/{id}/tracking')
+def read_tracking(id: str, token: str):
+    with lock:
+        task = tracking_tasks.get(id)
+        if not task or task['token'] != token:
+            raise HTTPException(409, '跟踪预览已更新或取消，请重新检查')
+        return tracking_status(task)
+
+
+@app.post('/api/jobs/{id}/tracking/cancel')
+def cancel_tracking(id: str, token: str):
+    with lock:
+        task = tracking_tasks.get(id)
+        if task and task['token'] == token:
+            stop_tracking(id)
+    return {'cancelled': True}
+
+
 @app.post('/api/jobs/{id}/render')
 def render(id: str,options: Options):
     with lock:
@@ -340,6 +434,7 @@ def render(id: str,options: Options):
             destination.mkdir(parents=True,exist_ok=True)
             with tempfile.TemporaryFile(dir=destination): pass
         except OSError: raise HTTPException(400,'输出目录无法写入，请检查NAS目录权限和挂载')
+        stop_tracking(id)
         events[id].clear()
         update(id,state='queued',progress=0,message='等待原片导出',options=options.model_dump())
         preview_stops[id].set(); pool.submit(render_worker,id,options.model_dump())
@@ -389,6 +484,7 @@ def delete_job(id: str, body: DeleteRequest):
         if frame_lock.locked(): raise HTTPException(409,'正在提取预览帧，请稍后删除')
         for r in results(j):
             if r.get('export_relative'): export_file(r).unlink(missing_ok=True)
+        stop_tracking(id)
         shutil.rmtree(directory)
         del jobs[id]; events.pop(id,None); preview_stops.pop(id,None)
     return {'deleted':True}

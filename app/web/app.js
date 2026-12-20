@@ -2,6 +2,7 @@ let folder='',selected=null,roi=null,loaded=null,previewLoaded=null,photoId=null
 async function api(url,body){const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});if(!r.ok)throw Error(JSON.stringify((await r.json()).detail));return r.json()}
 function error(e){$('error').textContent=e.message}
 const downloads=new Map();
+let trackPlayer;
 async function removeJob(j){if(!confirm('删除此任务及全部预览缓存和导出文件（包括NAS输出目录中的结果）？原始视频不会删除。'))return;try{await api(`/api/jobs/${j.id}/delete`,{confirmed:true});if(selected===j.id){selected=null;photoId=null;loaded=null;roi=null;$('preview').pause();$('preview').removeAttribute('src');$('preview').load();$('preview').hidden=true;$('canvas').getContext('2d').clearRect(0,0,$('canvas').width,$('canvas').height);$('submit').disabled=true;$('hint').textContent='任务已删除，请选择视频';restoreEditor();rememberEditor();}await poll();}catch(e){error(e)}}
 let folderRequest = 0;
 let folderLoading = false;
@@ -128,6 +129,7 @@ function subjectOverlay(ctx,rect,label='已框选主体'){
 }
 function refreshSelection(){
  previewViewer?.refreshSelection();
+ trackPlayer?.refresh();
  const ready=!!selected&&photoId===selected&&!!photo.naturalWidth;
  const uses=$('mode').value==='subject';
  $('submit').disabled=!jobReady||!ready||(uses&&(!roi||selectionState!=='valid'));
@@ -186,7 +188,33 @@ $('canvas').onpointercancel=()=>{drag=null;draw()};
 $('checkSubject').onclick=verifySubject;$('mode').onchange=()=>{refreshSelection();refreshEditor()};
 $('up').onclick=()=>browse(folder.split('/').slice(0,-1).join('/'));
 $('format').onchange=()=>{$('codec').value=$('format').value==='webm'?'vp9':'h264'};
-$('render').onsubmit=async e=>{e.preventDefault();if($('mode').value==='subject'&&(!roi||selectionState!=='valid'||photoId!==selected)){error(Error('请先框选主体并等待检查通过'));return;}try{await api(`/api/jobs/${selected}/render`,{mode:$('mode').value,smoothing:+$('smoothing').value,zoom:+$('zoom').value,resolution:+$('resolution').value,format:$('format').value,codec:$('codec').value,roi,crop_center:cropCenter.every(point=>point===.5)?null:cropCenter,color:readColor(),start:+$('clipStart').value,end:$('clipEnd').value===''?null:+$('clipEnd').value,reference_time:referenceTime,export_directory:$('exportDirectory').value,auto_crop:$('autoCrop').value==='true',dewobble:$('dewobble').value==='true',stabilization_percent:Number($('stabilizationPercent').value),follow_crop:$('followCrop').value==='true',max_auto_zoom:+$('maxAutoZoom').value});$('submit').disabled=true;poll()}catch(e){error(e)}};
+function motionOptions() {
+  return {
+    mode: $('mode').value, smoothing: Number($('smoothing').value), zoom: Number($('zoom').value),
+    roi, crop_center: cropCenter.every(point => point === .5) ? null : cropCenter,
+    start: Number($('clipStart').value), end: $('clipEnd').value === '' ? null : Number($('clipEnd').value),
+    reference_time: referenceTime, auto_crop: $('autoCrop').value === 'true',
+    stabilization_percent: Number($('stabilizationPercent').value), follow_crop: $('followCrop').value === 'true',
+    max_auto_zoom: Number($('maxAutoZoom').value)
+  };
+}
+
+$('render').onsubmit = async event => {
+  event.preventDefault();
+  if ($('mode').value === 'subject' && (!roi || selectionState !== 'valid' || photoId !== selected)) {
+    error(Error('请先框选主体并等待检查通过'));
+    return;
+  }
+  try {
+    await api(`/api/jobs/${selected}/render`, {
+      ...motionOptions(), resolution: Number($('resolution').value), format: $('format').value,
+      codec: $('codec').value, color: readColor(), export_directory: $('exportDirectory').value,
+      dewobble: $('dewobble').value === 'true'
+    });
+    $('submit').disabled = true;
+    poll();
+  } catch (e) { error(e); }
+};
 function showJobHistory() {
 const history = $('jobs');
 $('historyScope').textContent = folder ? '/' + folder : '全部文件夹';
@@ -225,6 +253,7 @@ let timer=null,polling=false,pollAgain=false;async function poll(){if(document.h
  }
  if(j.preview_ready && previewLoaded!==j.id){
   previewLoaded=j.id;$('preview').src=`/api/jobs/${j.id}/preview.mp4`;$('preview').hidden=false;
+  trackPlayer?.refresh();
  }
  const size=j.meta?`原片 ${j.meta.width} × ${j.meta.height}；`:'';
  $('hint').textContent=size+(j.state==='previewing'?'首帧已就绪，可点选主体或直接导出。720p播放预览生成中 '+Math.round(j.progress)+'%。':j.preview_ready?'720p播放预览已就绪。导出默认保留原片分辨率。':j.message);

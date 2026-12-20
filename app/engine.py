@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 import cv2
 import numpy as np
@@ -234,7 +235,7 @@ def subject_step(previous, current, box):
     good=delta[np.linalg.norm(delta-median,axis=1)<1.5]
     return np.median(good,axis=0) if len(good)>=6 else None
 
-def analysis_frames(source, meta, size, cancelled, start, count, reference, subject):
+def analysis_frames(source, meta, size, cancelled, start, count, reference, subject, stop_forward=None):
     def forward(first,n):
         reader=SourceFrames(source,meta,size,cancelled,start+first/meta['fps'],n)
         try:
@@ -246,7 +247,10 @@ def analysis_frames(source, meta, size, cancelled, start, count, reference, subj
     if not subject:
         for i,frame in forward(0,count):yield i,frame,False
         return
-    for i,frame in forward(reference,count-reference):yield i,frame,i==reference
+    for i,frame in forward(reference,count-reference):
+        yield i,frame,i==reference
+        if stop_forward and stop_forward():
+            break
     if reference:
         # Decode short chunks so reverse tracking never buffers a whole 4K clip.
         end=reference+1;first_chunk=True
@@ -279,8 +283,24 @@ def subject_bounds(box, analysis_size, width, height, transform, canvas_size):
     return (*warped.min(axis=0), *warped.max(axis=0))
 
 
-def stabilize(source, normalized, output, options, report, cancelled):
-    # normalized retained for API compatibility; it is deliberately never opened.
+@dataclass
+class MotionPlan:
+    meta: dict
+    size: tuple
+    clip_start: float
+    crop: tuple
+    crop_matrix: np.ndarray
+    warps: np.ndarray
+    zoom: float
+    strength: float
+    boxes: list | None
+    weak: list
+    lost: list
+    first: int
+    count: int
+
+
+def analyze_motion(source, options, report, cancelled, preview=False):
     def check():
         if cancelled(): raise InterruptedError('任务已取消')
     check()
@@ -289,12 +309,9 @@ def stabilize(source, normalized, output, options, report, cancelled):
     scale = min(1., 960 / max(w, h))
     size = (max(2, round(w*scale)), max(2, round(h*scale)))
     mode = options['mode']
-    dewobble = options.get('dewobble', False)
     crop_box = options.get('crop_box')
     crop_center = options.get('crop_center')
     crop = crop_pixels(crop_box, w, h)
-    crop_width, crop_height = crop[2:]
-    grade = ColorGrade(options.get('color') or {})
     clip_start=round(options.get('start',0)*fps)/fps
     clip_end=options.get('end')
     duration=meta['frames']/fps
@@ -303,14 +320,18 @@ def stabilize(source, normalized, output, options, report, cancelled):
     if count<1: raise ValueError('剪辑范围至少需要一帧')
     reference=round((options.get('reference_time',clip_start)-clip_start)*fps)
     if mode=='subject' and not 0<=reference<count: raise ValueError('主体选择帧必须位于剪辑范围内')
+    lost = []
+    weak = []
+    first, end = 0, count
     cap = (iter(()) if mode == 'none' else
-           analysis_frames(source, meta, size, cancelled, clip_start, count, reference, mode == 'subject'))
+           analysis_frames(source, meta, size, cancelled, clip_start, count, reference, mode == 'subject',
+                           stop_forward=lambda: bool(lost)))
     poses = np.zeros((count, 3)) if mode == 'none' else [None] * count
     cumulative, tracker, start = np.eye(3), None, None
-    subject_boxes = [None] * count if dewobble and mode == 'subject' else None
+    subject_boxes = [None] * count if mode == 'subject' and (preview or options.get('dewobble')) else None
     subject_relative = np.zeros((count, 2)) if mode == 'subject' else None
     processed=0
-    weak_tracking=0;weak_total=0
+    weak_tracking=0
     previous = None
     try:
         for frame_index,frame,reset in cap:
@@ -328,13 +349,23 @@ def stabilize(source, normalized, output, options, report, cancelled):
                 else:
                     previous_box=box
                     found, box = tracker.update(small)
-                    if not found: raise ValueError(f'第 {frame_index+1} 帧主体跟踪丢失，请改选主体或缩短片段')
+                    if not found and not preview:
+                        raise ValueError(f'第 {frame_index+1} 帧主体跟踪丢失，请改选主体或缩短片段')
+                    delta = subject_step(previous, gray, previous_box) if found else None
+                    weak_tracking = weak_tracking + 1 if delta is None else 0
+                    if not found or weak_tracking >= 5:
+                        if not preview:
+                            raise ValueError(f'第 {frame_index+1} 帧主体运动特征连续不可靠，已停止导出；请重新框选清晰主体或缩短片段')
+                        lost.append(frame_index)
+                        if frame_index < reference:
+                            first = frame_index + 1
+                            break
+                        end = frame_index
+                        continue
+                    if delta is None:
+                        weak.append(frame_index)
                 center = np.array([box[0]+box[2]/2,box[1]+box[3]/2])
                 if previous is not None:
-                    delta=subject_step(previous,gray,previous_box)
-                    weak_tracking=weak_tracking+1 if delta is None else 0
-                    weak_total+=int(delta is None)
-                    if weak_tracking>=5: raise ValueError(f'第 {frame_index+1} 帧主体运动特征连续不可靠，已停止导出；请重新框选清晰主体或缩短片段')
                     predicted=refined+delta if delta is not None else refined
                     # Retain measured shake cancellation; slowly correct tracker drift.
                     alpha=2/(options['smoothing']+2) if delta is not None else .35
@@ -372,6 +403,11 @@ def stabilize(source, normalized, output, options, report, cancelled):
     finally:
         if mode != 'none':
             cap.close()
+    if lost:
+        poses = poses[first:end]
+        subject_relative = subject_relative[first:end]
+        subject_boxes = subject_boxes[first:end]
+        reference -= first
     if any(p is None for p in poses): raise ValueError('剪辑范围超出可解码的视频帧')
     poses=np.asarray(poses); poses[:,2]=np.unwrap(poses[:,2])
     desired=np.zeros_like(poses) if mode in ('none','lock','subject') else smooth(poses,options['smoothing'])
@@ -389,6 +425,42 @@ def stabilize(source, normalized, output, options, report, cancelled):
     else:
         warps, zoom, strength = plan_crop(poses, desired, size, (w, h), crop_options, cancelled, follow)
     report(f'裁切 {zoom:.3f}×，保留防抖修正 {strength:.0%}',45)
+    anchor = crop_anchor(crop_center, w, h, options['zoom']) if crop_center is not None else None
+    return MotionPlan(meta, size, clip_start, crop, crop_transform(crop, zoom, anchor),
+                      warps, zoom, strength, subject_boxes, weak, lost, first, count)
+
+
+def tracking_preview(source, options, report, cancelled):
+    """Project each frame's output corners back onto the uncropped player."""
+    plan = analyze_motion(source, options, report, cancelled, preview=True)
+    width, height = plan.crop[2:]
+    corners = np.array([[0, 0, 1], [width-1, 0, 1], [width-1, height-1, 1], [0, height-1, 1]])
+    source_size = np.array([plan.meta['width'] - 1, plan.meta['height'] - 1])
+    aw, ah = plan.size
+    frames = []
+    for start in range(0, len(plan.warps), 512):
+        if cancelled():
+            raise InterruptedError('已取消跟踪预览')
+        inverse = np.linalg.inv(plan.crop_matrix @ plan.warps[start:start+512])
+        polygon = (inverse @ corners.T)[:, :2, :].transpose(0, 2, 1) / source_size
+        boxes = np.array(plan.boxes[start:start+512]) / [aw, ah, aw, ah]
+        frames.extend(np.column_stack((boxes, polygon.reshape(-1, 8))).round(6).tolist())
+    return dict(state='ready', start=plan.clip_start, fps=plan.meta['fps'], count=plan.count,
+                first=plan.first, frames=frames, weak=sorted(plan.weak), lost=sorted(plan.lost))
+
+
+def stabilize(source, normalized, output, options, report, cancelled):
+    def check():
+        if cancelled(): raise InterruptedError('任务已取消')
+    plan = analyze_motion(source, options, report, cancelled)
+    meta, size, clip_start = plan.meta, plan.size, plan.clip_start
+    w, h, fps = meta['width'], meta['height'], meta['fps']
+    mode = options['mode']
+    dewobble = options.get('dewobble', False)
+    crop_box, crop_center = options.get('crop_box'), options.get('crop_center')
+    crop_width, crop_height = plan.crop[2:]
+    grade = ColorGrade(options.get('color') or {})
+    zoom, strength, count = plan.zoom, plan.strength, plan.count
     height=options['resolution']
     ow,oh = ((crop_width//2*2, crop_height//2*2) if height==0 else
              (max(2, round(crop_width / crop_height * height / 2) * 2), height))
@@ -402,20 +474,18 @@ def stabilize(source, normalized, output, options, report, cancelled):
     cmd=[FFMPEG,'-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','bgr24',
          '-s',f'{ow}x{oh}','-r',str(fps),'-i','pipe:0','-ss',str(clip_start),'-i',str(source),
          '-map','0:v:0','-map','1:a:0?',*enc,'-threads','2','-pix_fmt','yuv420p',
-         '-c:a','libopus' if fmt=='webm' else 'aac','-af','apad','-t',f'{len(poses)/fps:.12g}']
+         '-c:a','libopus' if fmt=='webm' else 'aac','-af','apad','-t',f'{count/fps:.12g}']
     if fmt in ('mp4','mov'): cmd+=['-movflags','+faststart']
     cap=SourceFrames(source,meta,(w,h),cancelled,clip_start,count)
-    anchor = crop_anchor(crop_center, w, h, options['zoom']) if crop_center is not None else None
-    z = crop_transform(crop, zoom, anchor)
     canvas_size = (crop_width, crop_height)
     def stabilized_frames():
-        for index, warp in enumerate(warps):
+        for index, warp in enumerate(plan.warps):
             check()
             ok, frame = cap.read()
             if not ok:
                 raise ValueError('第二遍解码提前结束')
-            transform = z @ warp
-            box = subject_boxes[index] if subject_boxes is not None else None
+            transform = plan.crop_matrix @ warp
+            box = plan.boxes[index] if plan.boxes is not None else None
             result = render_frame(frame, transform, (ow, oh), canvas_size,
                                   extend_edge=(crop_box is not None or crop_center is not None)
                                   and (mode == 'none' or options.get('auto_crop', True)))
@@ -436,11 +506,11 @@ def stabilize(source, normalized, output, options, report, cancelled):
                     applied_frames += int(applied)
                     p.stdin.write(grade.apply(frame).tobytes())
                     if i % 20 == 0:
-                        report(export_message, 45 + 54 * i / len(poses))
+                        report(export_message, 45 + 54 * i / count)
                 p.stdin.close()
                 if p.wait()!=0: raise ValueError((output.parent/'encode.log').read_text(errors='replace')[-1500:])
             finally:
                 if p.poll() is None: p.kill(); p.wait()
     finally: cap.release()
     check(); temp.replace(output)
-    return dict(**meta,output_width=ow,output_height=oh,effective_zoom=zoom,stabilization_strength=strength,auto_crop=crop_options.get('auto_crop',True),retained_area=crop_width*crop_height/(w*h*zoom**2),weak_tracking_frames=weak_total,resampling='cubic-area',dewobble_frames=applied_frames)
+    return dict(**meta,output_width=ow,output_height=oh,effective_zoom=zoom,stabilization_strength=strength,auto_crop=mode!='none' and options.get('auto_crop',True),retained_area=crop_width*crop_height/(w*h*zoom**2),weak_tracking_frames=len(plan.weak),resampling='cubic-area',dewobble_frames=applied_frames)

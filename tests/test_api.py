@@ -23,6 +23,60 @@ def test_paths_and_options(client):
     assert client.post('/api/jobs/missing/render',json={'format':'webm','codec':'h264'}).status_code==422
     assert client.post('/api/jobs/missing/render',json={'mode':'subject','roi':[.9,.9,.5,.5]}).status_code==422
 
+
+def test_tracking_preview_on_trimmed_clip_and_cache(client, monkeypatch):
+    import cv2
+    import numpy as np
+    from app import engine, server
+    from test_preview import wait_job
+    path = server.MEDIA / 'motion.avi'
+    rng = np.random.default_rng(48)
+    background = rng.integers(25, 150, (180, 320, 3), dtype=np.uint8)
+    patch = rng.integers(60, 245, (60, 60, 3), dtype=np.uint8)
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), 12, (320, 180))
+    for i in range(36):
+        frame = background.copy()
+        frame[60:120, 80+i*2:140+i*2] = patch
+        writer.write(frame)
+    writer.release()
+    job = client.post('/api/prepare', json={'path':path.name}).json()
+    wait_job(client, job['id'], 'ready')
+    url = f"/api/jobs/{job['id']}/tracking"
+    options = dict(mode='subject', roi=[116/320, 60/180, 60/320, 60/180], zoom=1.7,
+                   start=.5, end=2.5, reference_time=1.5, smoothing=12)
+
+    def get_track(settings):
+        response = client.post(url, json=settings)
+        for _ in range(200):
+            assert response.status_code == 200, response.text
+            result = response.json()
+            assert result['state'] != 'failed', result
+            if result['state'] == 'ready':
+                return result
+            time.sleep(.04)
+            response = client.get(url, params={'token':result['token']})
+        pytest.fail('tracking timed out')
+
+    data = get_track(options)
+    frames = np.asarray(data['frames'])
+    assert frames.shape == (24, 12)
+    assert data['first'] == 0 and data['start'] == .5 and data['fps'] == 12
+    assert frames[12, :4] == pytest.approx(options['roi'], abs=.005)
+    assert frames[-1, 0] - frames[0, 0] > .09
+    assert frames[-1, 4] - frames[0, 4] > .08
+    assert frames[:, 4:].min() >= 0 and frames[:, 4:].max() <= 1
+    assert not server.results(server.getjob(job['id']))
+    with monkeypatch.context() as patcher:
+        patcher.setattr(engine, 'tracking_preview', lambda *a: pytest.fail('cached trajectory recomputed'))
+        assert client.post(url, json={**options, 'color':{'brightness':20}}).json() == data
+    monkeypatch.setattr(engine, 'subject_step', lambda *a: None)
+    broken = get_track({**options, 'zoom':1.9})
+    assert broken['lost'] == [7, 17]
+    assert broken['weak'] == [8, 9, 10, 11, 13, 14, 15, 16]
+    assert broken['first'] == 8 and len(broken['frames']) == 9
+    path.touch()
+    assert client.post(url, json=options).status_code == 409
+
 def test_job_lifecycle(client,monkeypatch):
     import cv2
     import numpy as np
